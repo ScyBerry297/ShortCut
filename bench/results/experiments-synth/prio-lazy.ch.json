@@ -1,0 +1,19 @@
+{
+  "source": "/home/claude/scratch/synth1m.graph",
+  "nodes": 999544,
+  "edges": 3456318,
+  "shortcuts": 4210622,
+  "preprocess_seconds": 32.059626757,
+  "witness_settle_limit": 500,
+  "priority_edge_diff": 1,
+  "priority_contracted_neighbors": 1,
+  "priority_level": 1,
+  "recompute_neighbors": false,
+  "witness_searches": 3823495,
+  "witness_limit_hits": 147,
+  "graph_bytes": 47641428,
+  "ch_bytes": 134665576,
+  "created_at": "2026-11-28T12:01:42.178904874Z",
+  "go_version": "go1.24.7",
+  "num_cpu": 2
+}

@@ -1,0 +1,11 @@
+parsing /home/claude/osmdata/utrecht_netherlands.osm.pbf
+  ways:  179208 seen, 11638 drivable            (pass 1: 176ms)
+  nodes: 33534 referenced, 647 missing        (pass 2: 151ms)
+  edges: 59013 directed (deduplicated)
+  SCC:   2028 components; largest kept: 30910 nodes, 56429 edges (21ms)
+wrote data/utrecht.graph (1.1 MB)
+contracting (witness limit 500, priority 2*ED + 1*CN + 1*level, recompute neighbours true)
+  50451 shortcuts (0.89 per original edge) in 211ms
+  49605 witness searches, 3 hit the settle limit
+wrote data/utrecht.ch (1.7 MB)
+wrote data/utrecht.ch.json

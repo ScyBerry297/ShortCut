@@ -1,0 +1,131 @@
+{
+  "region": "Synthetic road-like grid, 1000x1000 (NOT real data)",
+  "machine": {
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+    "logical_cores": 2,
+    "ram_gb": 7.8,
+    "os": "linux/amd64",
+    "go_version": "go1.24.7"
+  },
+  "nodes": 999544,
+  "edges": 3456318,
+  "shortcuts": 3190254,
+  "query_kind": "random",
+  "query_count": 1000,
+  "seed": 1,
+  "ch_stall_on_demand": false,
+  "preprocess": {
+    "seconds": 65.821764124,
+    "witness_settle_limit": 500,
+    "priority": "2*ED + 1*CN + 1*level"
+  },
+  "memory": {
+    "graph_arrays_bytes": 47641428,
+    "ch_arrays_bytes": 118339688,
+    "heap_after_graph_bytes": 47669584,
+    "heap_after_graph_and_ch_bytes": 139461216
+  },
+  "algorithms": [
+    {
+      "name": "dijkstra",
+      "queries": 1000,
+      "mean_us": 74004.12963,
+      "median_us": 71832.37,
+      "p95_us": 145217.656,
+      "p99_us": 160550.74,
+      "mean_nodes_settled": 495421.628,
+      "mean_edges_relaxed": 1714250.401,
+      "median_nodes_settled": 486116,
+      "p95_nodes_settled": 941658,
+      "max_nodes_settled": 997687,
+      "speedup_vs_dijkstra": 1,
+      "settled_ratio_vs_dijkstra": 1
+    },
+    {
+      "name": "bidir",
+      "queries": 1000,
+      "mean_us": 64871.826908,
+      "median_us": 53618.323,
+      "p95_us": 161390.126,
+      "p99_us": 188787.021,
+      "mean_nodes_settled": 326038.316,
+      "mean_edges_relaxed": 1128875.19,
+      "median_nodes_settled": 285741,
+      "p95_nodes_settled": 751023,
+      "max_nodes_settled": 926964,
+      "speedup_vs_dijkstra": 1.1407745574199915,
+      "settled_ratio_vs_dijkstra": 1.519519650567696
+    },
+    {
+      "name": "astar",
+      "queries": 1000,
+      "mean_us": 34329.946118,
+      "median_us": 18718.092,
+      "p95_us": 119298.215,
+      "p99_us": 175306.94,
+      "mean_nodes_settled": 154435.306,
+      "mean_edges_relaxed": 535160.165,
+      "median_nodes_settled": 100552,
+      "p95_nodes_settled": 489370,
+      "max_nodes_settled": 882363,
+      "speedup_vs_dijkstra": 2.1556727579947434,
+      "settled_ratio_vs_dijkstra": 3.2079557507400542
+    },
+    {
+      "name": "ch",
+      "queries": 1000,
+      "mean_us": 121.298007,
+      "median_us": 110.987,
+      "p95_us": 225.702,
+      "p99_us": 311.186,
+      "mean_nodes_settled": 240.996,
+      "mean_edges_relaxed": 987.795,
+      "median_nodes_settled": 242,
+      "p95_nodes_settled": 338,
+      "max_nodes_settled": 432,
+      "speedup_vs_dijkstra": 610.1017771050434,
+      "settled_ratio_vs_dijkstra": 2055.72552241531
+    }
+  ],
+  "batch_scaling": [
+    {
+      "algorithm": "ch",
+      "workers": 1,
+      "queries": 20000,
+      "seconds": 1.753521799,
+      "queries_per_sec": 11405.618117439783,
+      "speedup_vs_1_worker": 1
+    },
+    {
+      "algorithm": "ch",
+      "workers": 2,
+      "queries": 20000,
+      "seconds": 0.941900276,
+      "queries_per_sec": 21233.670389114526,
+      "speedup_vs_1_worker": 1.8616851950046567
+    },
+    {
+      "algorithm": "dijkstra",
+      "workers": 1,
+      "queries": 200,
+      "seconds": 15.753008512,
+      "queries_per_sec": 12.695987553593218,
+      "speedup_vs_1_worker": 1
+    },
+    {
+      "algorithm": "dijkstra",
+      "workers": 2,
+      "queries": 200,
+      "seconds": 7.64987731,
+      "queries_per_sec": 26.14421014812328,
+      "speedup_vs_1_worker": 2.059249825014514
+    }
+  ],
+  "snapping": {
+    "queries": 2000,
+    "grid_mean_us": 3.035294,
+    "brute_force_mean_us": 42132.41887,
+    "grid_build_ms": 23.269
+  },
+  "timestamp": "2026-11-28T12:31:33Z"
+}

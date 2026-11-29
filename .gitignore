@@ -1,4 +1,4 @@
-# data
+# data (graph/CH files and extracts are large and regenerated)
 data/*
 !data/.gitkeep
 
@@ -6,12 +6,23 @@ data/*
 *.test
 *.out
 bench.txt
+bin/
+*.exe
+
+# benchmark artefacts: keep JSON/Markdown results, not regenerated CH files
+bench/results/**/*.ch
+bench/results/**/queries.json
 
 # web
 web/node_modules/
 web/dist/
+web/.env.local
 
 # editor / os
 .vscode/
 .idea/
 .DS_Store
+
+# map data
+*.osm.pbf
+!testdata/andorra.osm.pbf

@@ -1,0 +1,35 @@
+{
+  "fixture": "testdata/andorra.osm.pbf",
+  "nodes": 16119,
+  "edges": 30964,
+  "shortcuts": 29091,
+  "seed": 1,
+  "queries": 500,
+  "algorithms": {
+    "astar": {
+      "mean_nodes_settled": 5366.064,
+      "mean_edges_relaxed": 10006.162,
+      "mean_us": 313.45941999999997
+    },
+    "bidir": {
+      "mean_nodes_settled": 4446.12,
+      "mean_edges_relaxed": 8332.42,
+      "mean_us": 210.64363
+    },
+    "ch": {
+      "mean_nodes_settled": 30.558,
+      "mean_edges_relaxed": 61.052,
+      "mean_us": 13.826758
+    },
+    "ch-stall": {
+      "mean_nodes_settled": 30.06,
+      "mean_edges_relaxed": 57.07,
+      "mean_us": 13.503688
+    },
+    "dijkstra": {
+      "mean_nodes_settled": 7934.474,
+      "mean_edges_relaxed": 14973.212,
+      "mean_us": 353.99004599999995
+    }
+  }
+}

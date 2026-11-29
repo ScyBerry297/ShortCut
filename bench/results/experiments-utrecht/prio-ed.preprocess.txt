@@ -1,0 +1,6 @@
+loaded graph data/utrecht.graph: 30910 nodes, 56429 edges
+contracting (witness limit 500, priority 1*ED + 0*CN + 0*level, recompute neighbours true)
+  54687 shortcuts (0.97 per original edge) in 595ms
+  51479 witness searches, 649 hit the settle limit
+wrote bench/results/experiments/prio-ed.ch (1.7 MB)
+wrote bench/results/experiments/prio-ed.ch.json

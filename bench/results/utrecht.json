@@ -1,0 +1,131 @@
+{
+  "region": "Utrecht, Netherlands (OSM)",
+  "machine": {
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+    "logical_cores": 2,
+    "ram_gb": 7.8,
+    "os": "linux/amd64",
+    "go_version": "go1.24.7"
+  },
+  "nodes": 30910,
+  "edges": 56429,
+  "shortcuts": 50451,
+  "query_kind": "random",
+  "query_count": 1000,
+  "seed": 1,
+  "ch_stall_on_demand": false,
+  "preprocess": {
+    "seconds": 0.211149445,
+    "witness_settle_limit": 500,
+    "priority": "2*ED + 1*CN + 1*level"
+  },
+  "memory": {
+    "graph_arrays_bytes": 1069636,
+    "ch_arrays_bytes": 2081008,
+    "heap_after_graph_bytes": 1098064,
+    "heap_after_graph_and_ch_bytes": 2818656
+  },
+  "algorithms": [
+    {
+      "name": "dijkstra",
+      "queries": 1000,
+      "mean_us": 1165.327977,
+      "median_us": 1137.788,
+      "p95_us": 2235.164,
+      "p99_us": 2375.795,
+      "mean_nodes_settled": 15513.413,
+      "mean_edges_relaxed": 27960.099,
+      "median_nodes_settled": 15452,
+      "p95_nodes_settled": 29445,
+      "max_nodes_settled": 30880,
+      "speedup_vs_dijkstra": 1,
+      "settled_ratio_vs_dijkstra": 1
+    },
+    {
+      "name": "bidir",
+      "queries": 1000,
+      "mean_us": 608.492749,
+      "median_us": 550.766,
+      "p95_us": 1436.619,
+      "p99_us": 1694.333,
+      "mean_nodes_settled": 7361.772,
+      "mean_edges_relaxed": 13294.058,
+      "median_nodes_settled": 6796,
+      "p95_nodes_settled": 16686,
+      "max_nodes_settled": 22766,
+      "speedup_vs_dijkstra": 1.915105773922706,
+      "settled_ratio_vs_dijkstra": 2.107293325574332
+    },
+    {
+      "name": "astar",
+      "queries": 1000,
+      "mean_us": 987.1249760000001,
+      "median_us": 825.058,
+      "p95_us": 2445.209,
+      "p99_us": 3021.472,
+      "mean_nodes_settled": 9968.811,
+      "mean_edges_relaxed": 17843.788,
+      "median_nodes_settled": 8519,
+      "p95_nodes_settled": 23861,
+      "max_nodes_settled": 30185,
+      "speedup_vs_dijkstra": 1.1805272942460732,
+      "settled_ratio_vs_dijkstra": 1.5561949163245246
+    },
+    {
+      "name": "ch",
+      "queries": 1000,
+      "mean_us": 13.557629,
+      "median_us": 13.342,
+      "p95_us": 20.508,
+      "p99_us": 43.984,
+      "mean_nodes_settled": 77.318,
+      "mean_edges_relaxed": 275.332,
+      "median_nodes_settled": 78,
+      "p95_nodes_settled": 121,
+      "max_nodes_settled": 156,
+      "speedup_vs_dijkstra": 85.95367058650152,
+      "settled_ratio_vs_dijkstra": 200.64426136216665
+    }
+  ],
+  "batch_scaling": [
+    {
+      "algorithm": "ch",
+      "workers": 1,
+      "queries": 20000,
+      "seconds": 0.286961445,
+      "queries_per_sec": 69695.77393924819,
+      "speedup_vs_1_worker": 1
+    },
+    {
+      "algorithm": "ch",
+      "workers": 2,
+      "queries": 20000,
+      "seconds": 0.137163023,
+      "queries_per_sec": 145811.89275771505,
+      "speedup_vs_1_worker": 2.092119572196947
+    },
+    {
+      "algorithm": "dijkstra",
+      "workers": 1,
+      "queries": 200,
+      "seconds": 0.242789617,
+      "queries_per_sec": 823.7584558651039,
+      "speedup_vs_1_worker": 1
+    },
+    {
+      "algorithm": "dijkstra",
+      "workers": 2,
+      "queries": 200,
+      "seconds": 0.122385436,
+      "queries_per_sec": 1634.181374326272,
+      "speedup_vs_1_worker": 1.9838113499060461
+    }
+  ],
+  "snapping": {
+    "queries": 2000,
+    "grid_mean_us": 3.7508755000000003,
+    "brute_force_mean_us": 1332.10998,
+    "grid_build_ms": 0.576
+  },
+  "timestamp": "2026-11-28T12:28:22Z"
+}

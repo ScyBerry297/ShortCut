@@ -1,0 +1,19 @@
+{
+  "source": "data/utrecht.graph",
+  "nodes": 30910,
+  "edges": 56429,
+  "shortcuts": 54052,
+  "preprocess_seconds": 0.284854737,
+  "witness_settle_limit": 500,
+  "priority_edge_diff": 1,
+  "priority_contracted_neighbors": 1,
+  "priority_level": 1,
+  "recompute_neighbors": true,
+  "witness_searches": 51538,
+  "witness_limit_hits": 1,
+  "graph_bytes": 1069636,
+  "ch_bytes": 2138624,
+  "created_at": "2026-11-28T11:34:05.91193058Z",
+  "go_version": "go1.24.7",
+  "num_cpu": 2
+}

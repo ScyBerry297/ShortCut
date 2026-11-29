@@ -1,0 +1,10 @@
+# Convenience wrapper: docker compose up --build
+# Expects data/region.graph and data/region.ch (see README, "Data").
+services:
+  routing:
+    build: .
+    image: routing-engine
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./data:/data:ro

@@ -1,0 +1,6 @@
+loaded graph data/utrecht.graph: 30910 nodes, 56429 edges
+contracting (witness limit 50, priority 1*ED + 1*CN + 1*level, recompute neighbours true)
+  54116 shortcuts (0.96 per original edge) in 247ms
+  51589 witness searches, 1133 hit the settle limit
+wrote bench/results/experiments/limit50.ch (1.7 MB)
+wrote bench/results/experiments/limit50.ch.json

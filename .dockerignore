@@ -1,0 +1,10 @@
+.git
+.github
+**/node_modules
+web/dist
+data
+bin
+bench/results
+docs
+*.test
+*.out

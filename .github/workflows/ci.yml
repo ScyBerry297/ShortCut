@@ -1,22 +1,49 @@
 name: CI
+
 on:
   push:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   go:
-    runs-on: ubuntu-latest
+    name: Go (fmt, vet, test -race)
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - run: go vet ./...
-      - run: go test ./...
+          cache: true
+      - name: gofmt
+        run: |
+          unformatted=$(gofmt -l cmd internal)
+          if [ -n "$unformatted" ]; then
+            echo "These files need gofmt:"; echo "$unformatted"; exit 1
+          fi
+      - name: go vet
+        run: go vet ./cmd/... ./internal/...
+      - name: go test -race
+        run: go test -race -count=1 ./cmd/... ./internal/...
+
+  benchgate:
+    name: Benchmark regression gate
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: benchgate (fixture vs bench/baseline.json)
+        run: go run ./cmd/benchgate
 
   web:
-    runs-on: ubuntu-latest
+    name: Web (lint, build)
+    runs-on: ubuntu-24.04
     defaults:
       run:
         working-directory: web
@@ -24,6 +51,17 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
-      - run: npm ci
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm run lint
       - run: npm run build
+
+  docker:
+    name: Docker build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: docker build
+        run: docker build -t routing-engine:ci .

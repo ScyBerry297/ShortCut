@@ -1,0 +1,11 @@
+parsing /home/claude/osmdata/north-bayreuth.osm.pbf
+  ways:  7801 seen, 821 drivable            (pass 1: 13ms)
+  nodes: 5915 referenced, 0 missing        (pass 2: 12ms)
+  edges: 11495 directed (deduplicated)
+  SCC:   363 components; largest kept: 5423 nodes, 10880 edges (3ms)
+wrote data/bayreuth.graph (0.2 MB)
+contracting (witness limit 500, priority 2*ED + 1*CN + 1*level, recompute neighbours true)
+  9399 shortcuts (0.86 per original edge) in 12ms
+  9462 witness searches, 0 hit the settle limit
+wrote data/bayreuth.ch (0.3 MB)
+wrote data/bayreuth.ch.json

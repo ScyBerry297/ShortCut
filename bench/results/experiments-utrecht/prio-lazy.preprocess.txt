@@ -1,0 +1,6 @@
+loaded graph data/utrecht.graph: 30910 nodes, 56429 edges
+contracting (witness limit 500, priority 1*ED + 1*CN + 1*level, recompute neighbours false)
+  55326 shortcuts (0.98 per original edge) in 136ms
+  52228 witness searches, 1 hit the settle limit
+wrote bench/results/experiments/prio-lazy.ch (1.7 MB)
+wrote bench/results/experiments/prio-lazy.ch.json

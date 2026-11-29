@@ -1,0 +1,6 @@
+loaded graph /home/claude/scratch/synth1m.graph: 999544 nodes, 3456318 edges
+contracting (witness limit 500, priority 1*ED + 1*CN + 0*level, recompute neighbours true)
+  3389884 shortcuts (0.98 per original edge) in 1m16.373s
+  3412205 witness searches, 3613 hit the settle limit
+wrote bench/results/experiments/prio-ed-cn.ch (94.1 MB)
+wrote bench/results/experiments/prio-ed-cn.ch.json

@@ -1,0 +1,11 @@
+parsing testdata/andorra.osm.pbf
+  ways:  2725 seen, 1101 drivable            (pass 1: 10ms)
+  nodes: 16227 referenced, 0 missing        (pass 2: 10ms)
+  edges: 31124 directed (deduplicated)
+  SCC:   51 components; largest kept: 16119 nodes, 30964 edges (8ms)
+wrote data/andorra.graph (0.6 MB)
+contracting (witness limit 500, priority 2*ED + 1*CN + 1*level, recompute neighbours true)
+  29091 shortcuts (0.94 per original edge) in 30ms
+  28930 witness searches, 0 hit the settle limit
+wrote data/andorra.ch (0.9 MB)
+wrote data/andorra.ch.json
