@@ -148,7 +148,6 @@ input:focus-visible {
   grid-template-columns: auto 1fr;
   gap: 4px 14px;
   margin: 0;
-  padding: 10px 12px 12px;
   font-size: 0.9rem;
 }
 
@@ -232,4 +231,165 @@ footer {
   background: var(--route);
   margin-left: 8px;
   border-radius: 2px;
+}
+
+.dot.big {
+  width: 13px;
+  height: 13px;
+  background: #ffd166;
+  margin-left: 8px;
+}
+
+.line.short {
+  background: var(--fw);
+  height: 2px;
+}
+
+.controls .hier-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  padding: 4px 10px 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.controls .hier-controls legend {
+  padding: 0 4px;
+}
+
+.check {
+  flex-direction: row !important;
+  align-items: center;
+  gap: 6px !important;
+}
+
+/* ---- panel under each map ---- */
+
+.pane-info {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 12px;
+  border-top: 1px solid var(--border);
+  font-size: 0.9rem;
+}
+
+.pane-info h3 {
+  margin: 0 0 6px;
+  font-size: 0.75rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.muted {
+  margin: 0;
+  color: var(--muted);
+}
+
+.how summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.how .idea {
+  margin: 8px 0 4px;
+}
+
+.how ul {
+  margin: 4px 0 8px;
+  padding-left: 1.1rem;
+  color: var(--muted);
+}
+
+.how li {
+  margin: 3px 0;
+}
+
+.how .cost {
+  margin: 0;
+  color: var(--muted);
+}
+
+.phases {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+}
+
+.phase {
+  padding: 2px 9px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+.phase.active {
+  color: var(--text);
+  border-color: #ffd166;
+  background: rgba(255, 209, 102, 0.12);
+}
+
+.phase.done {
+  color: var(--route);
+  border-color: rgba(61, 220, 132, 0.4);
+}
+
+.log {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 15.5em;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.log li {
+  padding: 6px 9px;
+  border-left: 3px solid var(--border);
+  background: rgba(255, 255, 255, 0.025);
+  border-radius: 0 4px 4px 0;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+.log li.latest {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.log li.tone-fw {
+  border-left-color: var(--fw);
+}
+
+.log li.tone-bw {
+  border-left-color: var(--bw);
+}
+
+.log li.tone-meet {
+  border-left-color: #fff;
+}
+
+.log li.tone-stage {
+  border-left-color: #ffd166;
+}
+
+.log li.tone-done {
+  border-left-color: var(--route);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .log {
+    scroll-behavior: auto;
+  }
 }

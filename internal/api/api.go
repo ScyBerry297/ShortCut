@@ -6,6 +6,7 @@
 //	GET /api/info
 //	GET /api/route?from=lat,lon&to=lat,lon&algo=ch&debug=0&settled_max=20000
 //	GET /api/compare?from=lat,lon&to=lat,lon&algos=dijkstra,bidir,astar,ch&debug=1
+//	GET /api/hierarchy?max=20000
 //
 // The graph, hierarchy and spatial index are read-only and shared; each
 // algorithm has a bounded pool of routers (each with its own workspace), so
@@ -20,6 +21,7 @@ import (
 	"math"
 	"net/http"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -38,6 +40,16 @@ const (
 	DefaultSettledMax = 20000
 	MaxSettledMax     = 500000
 	DefaultMaxSnap    = 2000.0 // meters
+
+	// A CH search normally settles tens or hundreds of nodes. If a trace would
+	// list more than this many nodes (possible on non-road graphs), the
+	// tree view is omitted and only the flat settled lists are returned.
+	maxTraceNodes = 5000
+	// Cap on the total coordinates across all unpacking stages of a trace.
+	maxStagePoints = 200000
+
+	DefaultHierarchyMax = 20000
+	MaxHierarchyMax     = 50000
 )
 
 // Options configure a Server.
@@ -98,6 +110,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/info", s.handleInfo)
 	mux.HandleFunc("GET /api/route", s.handleRoute)
 	mux.HandleFunc("GET /api/compare", s.handleCompare)
+	mux.HandleFunc("GET /api/hierarchy", s.handleHierarchy)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "no such endpoint")
 	})
@@ -152,6 +165,59 @@ type Debug struct {
 	Backward     [][2]float64 `json:"backward"`
 	TotalSettled int          `json:"total_settled"`
 	Truncated    bool         `json:"truncated"`
+	// CH explains a Contraction Hierarchies query (only for algo=ch).
+	CH *CHTrace `json:"ch,omitempty"`
+}
+
+// TracePoint is one node settled by a CH search, as a vertex of a search tree.
+type TracePoint struct {
+	Lat float64 `json:"lat"`
+	Lon float64 `json:"lon"`
+	// Parent indexes the same list (-1 for the search root).
+	Parent   int  `json:"parent"`
+	Shortcut bool `json:"shortcut"`
+	// Rank is the node's importance in [0,1); 0.99 means top 1%.
+	Rank float64 `json:"rank"`
+	// DistSeconds is the travel time from the search root.
+	DistSeconds float64 `json:"dist_seconds"`
+	// SpanMeters is the straight-line distance to the parent: how far the edge
+	// (or shortcut) used to reach this node jumps.
+	SpanMeters  float64 `json:"span_meters"`
+	UpEdges     int     `json:"up_edges"`
+	UpShortcuts int     `json:"up_shortcuts"`
+}
+
+// MeetPoint is where the two CH searches met.
+type MeetPoint struct {
+	Lat  float64 `json:"lat"`
+	Lon  float64 `json:"lon"`
+	Rank float64 `json:"rank"`
+}
+
+// CHTrace is the step-by-step story of one Contraction Hierarchies query:
+// the two upward search trees, the meeting node, and the unpacking of the
+// route found in the hierarchy into real road segments.
+type CHTrace struct {
+	Forward  []TracePoint `json:"forward"`
+	Backward []TracePoint `json:"backward"`
+	Meet     MeetPoint    `json:"meet"`
+	// Stages[0] is the route as the hierarchy sees it (nodes joined by
+	// shortcuts); each later stage expands every remaining shortcut one level;
+	// the last stage is the route over real roads. Intermediate stages are
+	// dropped if the total size would be excessive.
+	Stages [][][2]float64 `json:"stages"`
+	// TotalNodes is the number of nodes the two searches settled together.
+	TotalNodes int `json:"total_nodes"`
+}
+
+// HierarchyResponse is the body of GET /api/hierarchy.
+type HierarchyResponse struct {
+	// Nodes are [lat, lon, rank] triples, ordered by increasing rank, holding
+	// the most important nodes (at most `max` of them).
+	Nodes      [][3]float64 `json:"nodes"`
+	TotalNodes int          `json:"total_nodes"`
+	// MinRank is the lowest rank fraction included (0 when every node is).
+	MinRank float64 `json:"min_rank"`
 }
 
 // RouteResponse is the body of GET /api/route and one entry of /api/compare.
@@ -344,7 +410,29 @@ func (s *Server) handleCompare(w http.ResponseWriter, r *http.Request) {
 
 // route runs one algorithm and builds its response object.
 func (s *Server) route(name string, req request) (RouteResponse, error) {
-	res, err := s.pools[name].Query(req.src.Node, req.dst.Node, algo.Options{RecordSettled: req.debug})
+	var (
+		res   algo.Result
+		trace *ch.Trace
+		err   error
+	)
+	if name == "ch" && req.debug {
+		// The trace reads the router's workspaces, so it has to be taken
+		// before the router goes back to the pool.
+		pool := s.pools[name]
+		r := pool.Get()
+		res, err = r.Query(req.src.Node, req.dst.Node, algo.Options{RecordSettled: true})
+		if err == nil && res.Found && req.src.Node != req.dst.Node {
+			if cr, ok := r.(*ch.Router); ok {
+				if trace, err = cr.Trace(res); err != nil {
+					s.log.Warn("ch trace failed", "err", err)
+					trace, err = nil, nil
+				}
+			}
+		}
+		pool.Put(r)
+	} else {
+		res, err = s.pools[name].Query(req.src.Node, req.dst.Node, algo.Options{RecordSettled: req.debug})
+	}
 	if err != nil {
 		return RouteResponse{}, err
 	}
@@ -373,6 +461,9 @@ func (s *Server) route(name string, req request) (RouteResponse, error) {
 	}
 	if req.debug {
 		resp.Debug = s.debug(res, req.settledMax)
+		if trace != nil {
+			resp.Debug.CH = s.chTrace(trace)
+		}
 	}
 	return resp, nil
 }
@@ -395,6 +486,93 @@ func (s *Server) debug(res algo.Result, max int) *Debug {
 	return d
 }
 
+// chTrace converts a ch.Trace into coordinates. It returns nil (and the
+// caller falls back to the flat settled lists) if the trace is unusually
+// large, which only happens on graphs that are not road networks.
+func (s *Server) chTrace(t *ch.Trace) *CHTrace {
+	if len(t.Forward)+len(t.Backward) > maxTraceNodes {
+		return nil
+	}
+	point := func(list []ch.TraceNode, n ch.TraceNode) TracePoint {
+		p := TracePoint{
+			Lat: round6(s.g.Lat[n.Node]), Lon: round6(s.g.Lon[n.Node]),
+			Parent: n.Parent, Shortcut: n.Shortcut, Rank: round4(n.Rank),
+			DistSeconds: float64(n.DistMS) / 1000,
+			UpEdges:     n.UpEdges, UpShortcuts: n.UpShortcuts,
+		}
+		if n.Parent >= 0 {
+			q := list[n.Parent].Node
+			p.SpanMeters = round1(geo.HaversineMeters(s.g.Lat[q], s.g.Lon[q], s.g.Lat[n.Node], s.g.Lon[n.Node]))
+		}
+		return p
+	}
+	out := &CHTrace{
+		Forward:    make([]TracePoint, 0, len(t.Forward)),
+		Backward:   make([]TracePoint, 0, len(t.Backward)),
+		Meet:       MeetPoint{Lat: round6(s.g.Lat[t.Meet]), Lon: round6(s.g.Lon[t.Meet]), Rank: round4(t.MeetRank)},
+		TotalNodes: len(t.Forward) + len(t.Backward),
+	}
+	for _, n := range t.Forward {
+		out.Forward = append(out.Forward, point(t.Forward, n))
+	}
+	for _, n := range t.Backward {
+		out.Backward = append(out.Backward, point(t.Backward, n))
+	}
+	total := 0
+	for _, st := range t.Stages {
+		total += len(st)
+	}
+	stages := t.Stages
+	if total > maxStagePoints && len(stages) > 2 {
+		stages = [][]uint32{stages[0], stages[len(stages)-1]}
+	}
+	for _, st := range stages {
+		pts := make([][2]float64, len(st))
+		for i, v := range st {
+			pts[i] = [2]float64{round6(s.g.Lat[v]), round6(s.g.Lon[v])}
+		}
+		out.Stages = append(out.Stages, pts)
+	}
+	return out
+}
+
+// handleHierarchy serves the most important nodes of the hierarchy so the UI
+// can show where the "highways" of the contraction order are.
+func (s *Server) handleHierarchy(w http.ResponseWriter, r *http.Request) {
+	max := DefaultHierarchyMax
+	if v := r.URL.Query().Get("max"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > MaxHierarchyMax {
+			writeErr(w, badRequest("max must be an integer between 1 and %d", MaxHierarchyMax))
+			return
+		}
+		max = n
+	}
+	n := s.g.NumNodes()
+	cutoff := uint32(0)
+	if n > max {
+		cutoff = uint32(n - max)
+	}
+	ids := make([]uint32, 0, min(n, max))
+	for v := 0; v < n; v++ {
+		if s.h.Rank[v] >= cutoff {
+			ids = append(ids, uint32(v))
+		}
+	}
+	sort.Slice(ids, func(i, j int) bool { return s.h.Rank[ids[i]] < s.h.Rank[ids[j]] })
+	resp := HierarchyResponse{
+		Nodes:      make([][3]float64, 0, len(ids)),
+		TotalNodes: n,
+		MinRank:    round4(float64(cutoff) / float64(n)),
+	}
+	for _, v := range ids {
+		resp.Nodes = append(resp.Nodes, [3]float64{
+			round6(s.g.Lat[v]), round6(s.g.Lon[v]), round4(float64(s.h.Rank[v]) / float64(n)),
+		})
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
 // sample picks k evenly spaced elements of nodes (all if k >= len).
 func (s *Server) sample(nodes []uint32, k int) [][2]float64 {
 	k = min(k, len(nodes))
@@ -408,6 +586,7 @@ func (s *Server) sample(nodes []uint32, k int) [][2]float64 {
 
 func round6(x float64) float64 { return math.Round(x*1e6) / 1e6 }
 func round1(x float64) float64 { return math.Round(x*10) / 10 }
+func round4(x float64) float64 { return math.Round(x*1e4) / 1e4 }
 
 // ---- JSON helpers ----
 

@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import MapPane from './MapPane'
-import type { Animation, CameraSync } from './MapPane'
-import { ALGORITHMS, ALGORITHM_LABELS, ApiError, fetchCompare, fetchInfo } from './api'
-import type { Algorithm, CompareResponse, InfoResponse, LatLon, RouteResponse } from './api'
+import type { CameraSync } from './MapPane'
+import PaneInfo from './PaneInfo'
+import { ALGORITHMS, ALGORITHM_LABELS, ApiError, fetchCompare, fetchHierarchy, fetchInfo } from './api'
+import type { Algorithm, CompareResponse, HierarchyResponse, InfoResponse, LatLon, RouteResponse } from './api'
+import { initialAnimation, restarted, toggled, withSpeed } from './playback'
+import type { Animation } from './playback'
 
 /** Upper bound on frontier points the server sends per algorithm. */
 const SETTLED_MAX = 20000
@@ -11,41 +14,9 @@ const SETTLED_MAX = 20000
 const RATE_MIN_LOG = Math.log10(500)
 const RATE_MAX_LOG = Math.log10(500000)
 
-function formatDuration(s: number): string {
-  if (s < 60) return `${s.toFixed(0)} s`
-  const m = Math.floor(s / 60)
-  if (m < 60) return `${m} min ${Math.round(s - m * 60)} s`
-  return `${Math.floor(m / 60)} h ${m % 60} min`
-}
-
-function formatMicros(us: number): string {
-  return us >= 1000 ? `${(us / 1000).toFixed(1)} ms` : `${us} µs`
-}
-
-function Stats({ r }: { r: RouteResponse | undefined }) {
-  if (!r) return <div className="stats empty">No result yet.</div>
-  const d = r.debug
-  return (
-    <dl className="stats">
-      <dt>Nodes settled</dt>
-      <dd>{r.stats.nodes_settled.toLocaleString()}</dd>
-      <dt>Edges relaxed</dt>
-      <dd>{r.stats.edges_relaxed.toLocaleString()}</dd>
-      <dt>Query time</dt>
-      <dd>{formatMicros(r.stats.query_micros)}</dd>
-      <dt>Travel time</dt>
-      <dd>{formatDuration(r.duration_seconds)}</dd>
-      <dt>Distance</dt>
-      <dd>{(r.distance_meters / 1000).toFixed(2)} km</dd>
-      {d?.truncated && (
-        <p className="note">
-          Frontier shows an even sample of {(d.forward.length + d.backward.length).toLocaleString()} points; the true
-          count is {d.total_settled.toLocaleString()}.
-        </p>
-      )}
-    </dl>
-  )
-}
+// Story pace slider for Contraction Hierarchies, as a multiple of normal speed.
+const PACE_MIN_LOG = Math.log10(0.25)
+const PACE_MAX_LOG = Math.log10(4)
 
 function ratioText(left: RouteResponse | undefined, right: RouteResponse | undefined): string | null {
   if (!left || !right || left.algo === right.algo) return null
@@ -66,7 +37,11 @@ export default function App() {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [rateLog, setRateLog] = useState(Math.log10(20000))
-  const [anim, setAnim] = useState<Animation>({ startedAt: null, rate: 20000, skipped: false })
+  const [paceLog, setPaceLog] = useState(0)
+  const [anim, setAnim] = useState<Animation>(initialAnimation)
+  const [hierarchy, setHierarchy] = useState<HierarchyResponse | null>(null)
+  const [hierOn, setHierOn] = useState(false)
+  const [hierReplay, setHierReplay] = useState<number | null>(null)
   // A stable mutable registry shared by both panes (never replaced, so it
   // never triggers a re-render).
   const [sync] = useState<CameraSync>(() => ({ maps: new Set(), syncing: false }))
@@ -81,6 +56,20 @@ export default function App() {
     return () => ctl.abort()
   }, [])
 
+  // Node importance for the hierarchy overlay, fetched once when a Contraction
+  // Hierarchies pane is on screen.
+  const hasCH = algos.includes('ch')
+  useEffect(() => {
+    if (!hasCH || hierarchy) return
+    const ctl = new AbortController()
+    fetchHierarchy(20000, ctl.signal)
+      .then(setHierarchy)
+      .catch(() => {
+        // The overlay is optional; the rest of the app works without it.
+      })
+    return () => ctl.abort()
+  }, [hasCH, hierarchy])
+
   // Query whenever both points or the algorithm pair change.
   useEffect(() => {
     if (!a || !b) return
@@ -92,7 +81,7 @@ export default function App() {
     fetchCompare(a, b, algos, SETTLED_MAX, ctl.signal)
       .then((res) => {
         setData(res)
-        setAnim((prev) => ({ ...prev, startedAt: performance.now(), skipped: false }))
+        setAnim((prev) => restarted(prev, performance.now()))
       })
       .catch((e: unknown) => {
         if (ctl.signal.aborted) return
@@ -134,13 +123,17 @@ export default function App() {
 
   const setRate = (v: number) => {
     setRateLog(v)
-    const rate = Math.round(10 ** v)
-    // Keep the revealed fraction continuous when the speed changes mid-play.
-    setAnim((prev) => {
-      if (prev.startedAt === null) return { ...prev, rate }
-      const elapsed = (performance.now() - prev.startedAt) / 1000
-      return { ...prev, rate, startedAt: performance.now() - ((elapsed * prev.rate) / rate) * 1000 }
-    })
+    setAnim((prev) => withSpeed(prev, 'rate', Math.round(10 ** v), performance.now()))
+  }
+
+  const setPace = (v: number) => {
+    setPaceLog(v)
+    setAnim((prev) => withSpeed(prev, 'pace', 10 ** v, performance.now()))
+  }
+
+  const replayContraction = () => {
+    setHierOn(true)
+    setHierReplay(performance.now())
   }
 
   const left = data?.results[0]
@@ -191,7 +184,7 @@ export default function App() {
           </label>
         ))}
         <label className="speed">
-          Speed: {Math.round(10 ** rateLog).toLocaleString()} nodes/s
+          Frontier speed: {Math.round(10 ** rateLog).toLocaleString()} nodes/s
           <input
             type="range"
             min={RATE_MIN_LOG}
@@ -201,12 +194,28 @@ export default function App() {
             onChange={(e) => setRate(Number(e.target.value))}
           />
         </label>
+        {hasCH && (
+          <label className="speed">
+            Hierarchy story pace: {(10 ** paceLog).toFixed(2)}x
+            <input
+              type="range"
+              min={PACE_MIN_LOG}
+              max={PACE_MAX_LOG}
+              step={0.01}
+              value={paceLog}
+              onChange={(e) => setPace(Number(e.target.value))}
+            />
+          </label>
+        )}
+        <button type="button" disabled={!data} onClick={() => setAnim((p) => restarted(p, performance.now()))}>
+          Replay
+        </button>
         <button
           type="button"
-          disabled={!data}
-          onClick={() => setAnim((p) => ({ ...p, startedAt: performance.now(), skipped: false }))}
+          disabled={!data || anim.skipped}
+          onClick={() => setAnim((p) => toggled(p, performance.now()))}
         >
-          Replay
+          {anim.pausedAt === null ? 'Pause' : 'Resume'}
         </button>
         <button type="button" disabled={!data} onClick={() => setAnim((p) => ({ ...p, skipped: true }))}>
           Skip to end
@@ -214,6 +223,18 @@ export default function App() {
         <button type="button" onClick={reset} disabled={!a}>
           Reset
         </button>
+        {hasCH && (
+          <fieldset className="hier-controls">
+            <legend>Hierarchy</legend>
+            <label className="check">
+              <input type="checkbox" checked={hierOn} disabled={!hierarchy} onChange={(e) => setHierOn(e.target.checked)} />
+              Show junction importance
+            </label>
+            <button type="button" disabled={!hierarchy} onClick={replayContraction}>
+              Replay contraction order
+            </button>
+          </fieldset>
+        )}
       </section>
 
       <p className={`status${error || infoError ? ' error' : ''}`} role="status" aria-live="polite">
@@ -233,10 +254,13 @@ export default function App() {
                 b={b}
                 anim={anim}
                 sync={sync}
+                hierarchy={algos[idx] === 'ch' ? hierarchy : null}
+                showHierarchy={algos[idx] === 'ch' && hierOn}
+                hierReplay={algos[idx] === 'ch' ? hierReplay : null}
                 onMapClick={onMapClick}
                 onMarkerMoved={onMarkerMoved}
               />
-              <Stats r={r} />
+              <PaneInfo algo={algos[idx]} result={r ?? null} a={a} b={b} anim={anim} />
             </div>
           )
         })}
@@ -244,7 +268,8 @@ export default function App() {
 
       <footer>
         <span className="legend">
-          <i className="dot fw" /> forward search <i className="dot bw" /> backward search <i className="line" /> route
+          <i className="dot fw" /> forward search <i className="dot bw" /> backward search <i className="line" /> route{' '}
+          <i className="line short" /> shortcut <i className="dot big" /> bigger dot = more important junction
         </span>
         <span>Map data © OpenStreetMap contributors (ODbL)</span>
       </footer>

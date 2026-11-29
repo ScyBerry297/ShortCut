@@ -2,18 +2,10 @@ import { useEffect, useRef } from 'react'
 import { AttributionControl, GeoJSONSource, Map as MapLibreMap, Marker, NavigationControl } from 'maplibre-gl'
 import type { ExpressionSpecification, FilterSpecification, StyleSpecification } from 'maplibre-gl'
 import type { Feature, FeatureCollection } from 'geojson'
-import type { InfoResponse, LatLon, RouteResponse } from './api'
-
-/** Shared animation clock: every pane reveals nodes at the same rate, so an
- * algorithm that settles 100x more nodes takes 100x longer to finish. */
-export interface Animation {
-  /** performance.now() when playback started, or null when stopped. */
-  startedAt: number | null
-  /** Settled nodes revealed per second. */
-  rate: number
-  /** Show everything immediately. */
-  skipped: boolean
-}
+import type { CHTrace, HierarchyResponse, InfoResponse, LatLon, RouteResponse } from './api'
+import { chFrame, chPhaseLabel, chTimeline } from './explain'
+import { elapsedSec, isRunning } from './playback'
+import type { Animation } from './playback'
 
 /** Lets panes keep their cameras in sync. */
 export interface CameraSync {
@@ -29,6 +21,11 @@ interface Props {
   b: LatLon | null
   anim: Animation
   sync: CameraSync
+  /** Node importance data for the hierarchy overlay (CH panes only). */
+  hierarchy: HierarchyResponse | null
+  showHierarchy: boolean
+  /** performance.now() when the contraction replay started, or null. */
+  hierReplay: number | null
   onMapClick: (p: LatLon) => void
   onMarkerMoved: (which: 'a' | 'b', p: LatLon) => void
 }
@@ -48,16 +45,92 @@ function frontierGeoJSON(r: RouteResponse | null): FeatureCollection {
   const d = r?.debug
   if (!d) return EMPTY
   const features: Feature[] = []
-  // Each point carries its index i within its direction's settle order and
-  // its direction d (0 forward, 1 backward). Playback only changes a layer
-  // filter on i, never the source data.
+  // Each point carries its index i within its direction's settle order, its
+  // direction d (0 forward, 1 backward) and, for CH, its importance rank.
+  // Playback only changes a layer filter on i, never the source data.
+  const ch = d.ch
+  if (ch) {
+    ch.forward.forEach((p, i) =>
+      features.push({ type: 'Feature', properties: { i, d: 0, rank: p.rank }, geometry: { type: 'Point', coordinates: [p.lon, p.lat] } }),
+    )
+    ch.backward.forEach((p, i) =>
+      features.push({ type: 'Feature', properties: { i, d: 1, rank: p.rank }, geometry: { type: 'Point', coordinates: [p.lon, p.lat] } }),
+    )
+    return { type: 'FeatureCollection', features }
+  }
   d.forward.forEach(([lat, lon], i) =>
-    features.push({ type: 'Feature', properties: { i, d: 0 }, geometry: { type: 'Point', coordinates: [lon, lat] } }),
+    features.push({ type: 'Feature', properties: { i, d: 0, rank: 0 }, geometry: { type: 'Point', coordinates: [lon, lat] } }),
   )
   d.backward.forEach(([lat, lon], i) =>
-    features.push({ type: 'Feature', properties: { i, d: 1 }, geometry: { type: 'Point', coordinates: [lon, lat] } }),
+    features.push({ type: 'Feature', properties: { i, d: 1, rank: 0 }, geometry: { type: 'Point', coordinates: [lon, lat] } }),
   )
   return { type: 'FeatureCollection', features }
+}
+
+/** CH search trees: one line from each node to the node it was reached from.
+ * Shortcut edges (sc = 1) jump over many roads, so they are drawn as long
+ * straight lines; ordinary road segments (sc = 0) are short. */
+function treeGeoJSON(ch: CHTrace | undefined): FeatureCollection {
+  if (!ch) return EMPTY
+  const features: Feature[] = []
+  const add = (list: CHTrace['forward'], d: 0 | 1) =>
+    list.forEach((p, i) => {
+      if (p.parent < 0) return
+      const q = list[p.parent]
+      features.push({
+        type: 'Feature',
+        properties: { i, d, sc: p.shortcut ? 1 : 0 },
+        geometry: { type: 'LineString', coordinates: [[q.lon, q.lat], [p.lon, p.lat]] },
+      })
+    })
+  add(ch.forward, 0)
+  add(ch.backward, 1)
+  return { type: 'FeatureCollection', features }
+}
+
+const pointKey = (p: LatLon) => `${p[0]},${p[1]}`
+
+/** One unpacking stage as a line plus its junctions. Junctions that did not
+ * exist in the previous stage (n = 1) are the ones just revealed by unpacking. */
+function stageGeoJSON(ch: CHTrace, idx: number): { line: FeatureCollection; pts: FeatureCollection } {
+  const stage = ch.stages[idx]
+  if (!stage) return { line: EMPTY, pts: EMPTY }
+  const prev = idx > 0 ? new Set(ch.stages[idx - 1].map(pointKey)) : null
+  const line: FeatureCollection = {
+    type: 'FeatureCollection',
+    features: [
+      { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: stage.map(([lat, lon]) => [lon, lat]) } },
+    ],
+  }
+  const pts: FeatureCollection = {
+    type: 'FeatureCollection',
+    features: stage.map((p) => ({
+      type: 'Feature',
+      properties: { n: prev && !prev.has(pointKey(p)) ? 1 : 0, s: idx === 0 ? 1 : 0 },
+      geometry: { type: 'Point', coordinates: [p[1], p[0]] },
+    })),
+  }
+  return { line, pts }
+}
+
+function meetGeoJSON(ch: CHTrace | undefined): FeatureCollection {
+  if (!ch) return EMPTY
+  return {
+    type: 'FeatureCollection',
+    features: [{ type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: [ch.meet.lon, ch.meet.lat] } }],
+  }
+}
+
+function hierarchyGeoJSON(h: HierarchyResponse | null): FeatureCollection {
+  if (!h) return EMPTY
+  return {
+    type: 'FeatureCollection',
+    features: h.nodes.map(([lat, lon, rank]) => ({
+      type: 'Feature',
+      properties: { rank },
+      geometry: { type: 'Point', coordinates: [lon, lat] },
+    })),
+  }
 }
 
 function routeGeoJSON(r: RouteResponse | null): FeatureCollection {
@@ -92,6 +165,20 @@ function radiusFor(points: number): ExpressionSpecification {
   return ['interpolate', ['linear'], ['zoom'], 8, 1 * k, 14, 2.5 * k, 17, 4 * k]
 }
 
+/** CH dots grow with importance: a top-1% junction is drawn much larger than a
+ * side street, so the climb toward the main roads is visible. */
+const RANK_RADIUS = [
+  'interpolate',
+  ['linear'],
+  ['zoom'],
+  8,
+  ['*', 0.7, ['+', 2.2, ['*', 8, ['get', 'rank']]]],
+  14,
+  ['+', 2.2, ['*', 8, ['get', 'rank']]],
+  17,
+  ['*', 1.5, ['+', 2.2, ['*', 8, ['get', 'rank']]]],
+] as ExpressionSpecification
+
 function bboxGeoJSON(info: InfoResponse | null): FeatureCollection {
   if (!info) return EMPTY
   const [s, w, n, e] = info.bbox
@@ -112,6 +199,19 @@ const filterFor = (dir: 0 | 1, n: number): FilterSpecification => [
   ['==', ['get', 'd'], dir],
   ['<', ['get', 'i'], n],
 ]
+
+/** Tree lines revealed so far: the first nf forward and nb backward ones. */
+const treeFilter = (nf: number, nb: number, shortcut: 0 | 1): FilterSpecification => [
+  'all',
+  ['==', ['get', 'sc'], shortcut],
+  [
+    'any',
+    ['all', ['==', ['get', 'd'], 0], ['<', ['get', 'i'], nf]],
+    ['all', ['==', ['get', 'd'], 1], ['<', ['get', 'i'], nb]],
+  ],
+]
+
+const REPLAY_MS = 7000
 
 function setData(map: MapLibreMap, id: string, data: FeatureCollection) {
   const src = map.getSource(id)
@@ -140,7 +240,20 @@ function makeMarker(label: string, cls: string): HTMLDivElement {
   return el
 }
 
-export default function MapPane({ title, info, result, a, b, anim, sync, onMapClick, onMarkerMoved }: Props) {
+export default function MapPane({
+  title,
+  info,
+  result,
+  a,
+  b,
+  anim,
+  sync,
+  hierarchy,
+  showHierarchy,
+  hierReplay,
+  onMapClick,
+  onMarkerMoved,
+}: Props) {
   const containerRef = useRef<HTMLDivElement>(null)
   const mapRef = useRef<MapLibreMap | null>(null)
   const loadedRef = useRef(false)
@@ -164,16 +277,46 @@ export default function MapPane({ title, info, result, a, b, anim, sync, onMapCl
     sync.maps.add(map)
 
     map.on('load', () => {
-      map.addSource('bbox', { type: 'geojson', data: EMPTY })
-      map.addSource('frontier', { type: 'geojson', data: EMPTY })
-      map.addSource('route', { type: 'geojson', data: EMPTY })
-      map.addSource('snap', { type: 'geojson', data: EMPTY })
+      for (const id of ['bbox', 'hier', 'frontier', 'tree', 'route', 'snap', 'stage', 'stagepts', 'meet']) {
+        map.addSource(id, { type: 'geojson', data: EMPTY })
+      }
       map.addLayer({
         id: 'bbox',
         type: 'line',
         source: 'bbox',
         paint: { 'line-color': '#3a4150', 'line-width': 1, 'line-dasharray': [2, 2] },
       })
+      // Node importance (hierarchy overlay): dim for side streets, bright for
+      // the junctions that contract last.
+      map.addLayer({
+        id: 'hier',
+        type: 'circle',
+        source: 'hier',
+        layout: { visibility: 'none' },
+        paint: {
+          'circle-radius': ['interpolate', ['linear'], ['zoom'], 8, 1.1, 14, 2.2, 17, 3.4],
+          'circle-opacity': 0.9,
+          'circle-color': ['interpolate', ['linear'], ['get', 'rank'], 0, '#35507f', 0.5, '#4f7fc4', 0.9, '#9db4e8', 0.99, '#ffd166', 1, '#ffffff'],
+        },
+      })
+      // CH search trees: shortcuts are long straight jumps, roads are short.
+      for (const [id, sc, width, opacity] of [
+        ['tree-road', 0, 1.5, 0.55],
+        ['tree-short', 1, 2.6, 0.95],
+      ] as const) {
+        map.addLayer({
+          id,
+          type: 'line',
+          source: 'tree',
+          filter: treeFilter(0, 0, sc),
+          layout: { 'line-cap': 'round' },
+          paint: {
+            'line-color': ['match', ['get', 'd'], 0, '#4ea1ff', '#ff8a3d'],
+            'line-width': width,
+            'line-opacity': opacity,
+          },
+        })
+      }
       for (const [dir, color] of [
         [0, '#4ea1ff'],
         [1, '#ff8a3d'],
@@ -195,6 +338,40 @@ export default function MapPane({ title, info, result, a, b, anim, sync, onMapCl
         type: 'line',
         source: 'snap',
         paint: { 'line-color': '#c9d1d9', 'line-width': 1.5, 'line-dasharray': [1, 2] },
+      })
+      // The route as the hierarchy sees it, then progressively unpacked.
+      map.addLayer({
+        id: 'stage-line',
+        type: 'line',
+        source: 'stage',
+        layout: { 'line-join': 'round', 'line-cap': 'round', visibility: 'none' },
+        paint: { 'line-color': '#ffd166', 'line-width': 3, 'line-opacity': 0.95 },
+      })
+      map.addLayer({
+        id: 'stage-pts',
+        type: 'circle',
+        source: 'stagepts',
+        layout: { visibility: 'none' },
+        paint: {
+          'circle-radius': ['case', ['==', ['get', 's'], 1], 5.5, ['==', ['get', 'n'], 1], 3.2, 2.2],
+          'circle-color': ['case', ['==', ['get', 'n'], 1], '#ffffff', '#ffd166'],
+          'circle-stroke-color': '#0e1116',
+          'circle-stroke-width': 1,
+        },
+      })
+      map.addLayer({
+        id: 'meet-halo',
+        type: 'circle',
+        source: 'meet',
+        layout: { visibility: 'none' },
+        paint: { 'circle-radius': 0, 'circle-color': '#ffffff', 'circle-opacity': 0, 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 2, 'circle-stroke-opacity': 0.8 },
+      })
+      map.addLayer({
+        id: 'meet-dot',
+        type: 'circle',
+        source: 'meet',
+        layout: { visibility: 'none' },
+        paint: { 'circle-radius': 7, 'circle-color': '#ffffff', 'circle-stroke-color': '#0e1116', 'circle-stroke-width': 2 },
       })
       map.addLayer({
         id: 'route-casing',
@@ -269,13 +446,20 @@ export default function MapPane({ title, info, result, a, b, anim, sync, onMapCl
     }
   }, [a, b])
 
-  // Route and frontier data.
+  // Route, frontier and CH story data (replaced whenever the result changes).
   useEffect(() => {
     whenReady({ map: mapRef, loaded: loadedRef, pending: pendingRef }, (map) => {
+      const ch = result?.debug?.ch
       setData(map, 'frontier', frontierGeoJSON(result))
+      setData(map, 'tree', treeGeoJSON(ch))
       setData(map, 'route', routeGeoJSON(result))
+      setData(map, 'meet', meetGeoJSON(ch))
+      setData(map, 'stage', EMPTY)
+      setData(map, 'stagepts', EMPTY)
       const n = (result?.debug?.forward.length ?? 0) + (result?.debug?.backward.length ?? 0)
-      for (const id of ['frontier-0', 'frontier-1']) map.setPaintProperty(id, 'circle-radius', radiusFor(n))
+      for (const id of ['frontier-0', 'frontier-1']) {
+        map.setPaintProperty(id, 'circle-radius', ch ? RANK_RADIUS : radiusFor(n))
+      }
     })
   }, [result])
 
@@ -283,33 +467,111 @@ export default function MapPane({ title, info, result, a, b, anim, sync, onMapCl
     whenReady({ map: mapRef, loaded: loadedRef, pending: pendingRef }, (map) => setData(map, 'snap', snapGeoJSON(result, a, b)))
   }, [result, a, b])
 
-  // Frontier playback: each frame only updates two layer filters.
+  // Hierarchy overlay: data, visibility.
   useEffect(() => {
-    const d = result?.debug
+    whenReady({ map: mapRef, loaded: loadedRef, pending: pendingRef }, (map) => setData(map, 'hier', hierarchyGeoJSON(hierarchy)))
+  }, [hierarchy])
+
+  useEffect(() => {
+    whenReady({ map: mapRef, loaded: loadedRef, pending: pendingRef }, (map) =>
+      map.setLayoutProperty('hier', 'visibility', showHierarchy && hierarchy ? 'visible' : 'none'),
+    )
+  }, [showHierarchy, hierarchy])
+
+  // Contraction replay: junctions disappear from least to most important,
+  // the order in which preprocessing removes them.
+  useEffect(() => {
+    if (hierReplay === null || !hierarchy) return
+    const minRank = hierarchy.min_rank
     let raf = 0
-    const fwLen = d?.forward.length ?? 0
-    const bwLen = d?.backward.length ?? 0
-    const total = d?.total_settled ?? 0
     const render = () => {
       const map = mapRef.current
       if (!map || !loadedRef.current) {
         raf = requestAnimationFrame(render)
         return
       }
-      let frac = 1
-      if (!anim.skipped && total > 0) {
-        frac = anim.startedAt === null ? 0 : Math.min(1, ((performance.now() - anim.startedAt) / 1000) * (anim.rate / total))
+      const p = Math.min(1, (performance.now() - hierReplay) / REPLAY_MS)
+      map.setFilter('hier', p >= 1 ? null : ['>=', ['get', 'rank'], minRank + (1 - minRank) * p])
+      if (p < 1) raf = requestAnimationFrame(render)
+    }
+    raf = requestAnimationFrame(render)
+    return () => cancelAnimationFrame(raf)
+  }, [hierReplay, hierarchy])
+
+  // Playback. Frontier replays reveal settled nodes; the CH story reveals its
+  // two search trees, the meeting, and the unpacking stages on a timeline.
+  useEffect(() => {
+    const d = result?.debug
+    const ch = d?.ch
+    const tl = ch ? chTimeline(ch) : null
+    const fwLen = d?.forward.length ?? 0
+    const bwLen = d?.backward.length ?? 0
+    const total = d?.total_settled ?? 0
+    let raf = 0
+    let shownStage = -2
+    const render = () => {
+      const map = mapRef.current
+      if (!map || !loadedRef.current) {
+        raf = requestAnimationFrame(render)
+        return
       }
-      map.setFilter('frontier-0', filterFor(0, Math.ceil(frac * fwLen)))
-      map.setFilter('frontier-1', filterFor(1, Math.ceil(frac * bwLen)))
-      map.setLayoutProperty('route', 'visibility', frac >= 1 ? 'visible' : 'none')
-      map.setLayoutProperty('route-casing', 'visibility', frac >= 1 ? 'visible' : 'none')
-      if (progressRef.current) {
-        progressRef.current.textContent = total
-          ? `${Math.round(frac * total).toLocaleString()} / ${total.toLocaleString()} settled`
-          : ''
+      const now = performance.now()
+      let finished: boolean
+      if (ch && tl) {
+        const t = anim.skipped ? tl.total : anim.startedAt === null ? -1 : elapsedSec(anim, now) * anim.pace
+        const f = chFrame(tl, ch, t)
+        finished = f.done
+        map.setFilter('frontier-0', filterFor(0, f.fw))
+        map.setFilter('frontier-1', filterFor(1, f.bw))
+        map.setFilter('tree-road', treeFilter(f.fw, f.bw, 0))
+        map.setFilter('tree-short', treeFilter(f.fw, f.bw, 1))
+
+        // Meeting node: a ring that pulses outward once, then a steady dot.
+        const met = f.meet >= 0
+        map.setLayoutProperty('meet-dot', 'visibility', met ? 'visible' : 'none')
+        map.setLayoutProperty('meet-halo', 'visibility', met && f.meet < 1 ? 'visible' : 'none')
+        if (met && f.meet < 1) {
+          map.setPaintProperty('meet-halo', 'circle-radius', 8 + 34 * f.meet)
+          map.setPaintProperty('meet-halo', 'circle-stroke-opacity', 0.9 * (1 - f.meet))
+        }
+
+        // Unpacking stages. Only touch the sources when the stage changes.
+        if (f.stage !== shownStage) {
+          shownStage = f.stage
+          const last = f.stage === tl.stages - 1
+          if (f.stage >= 0) {
+            const sd = stageGeoJSON(ch, f.stage)
+            setData(map, 'stage', sd.line)
+            setData(map, 'stagepts', sd.pts)
+          } else {
+            setData(map, 'stage', EMPTY)
+            setData(map, 'stagepts', EMPTY)
+          }
+          const showStage = f.stage >= 0 && !last
+          map.setLayoutProperty('stage-line', 'visibility', showStage ? 'visible' : 'none')
+          map.setLayoutProperty('stage-pts', 'visibility', showStage ? 'visible' : 'none')
+        }
+        const routeVisible = f.stage === tl.stages - 1
+        map.setLayoutProperty('route', 'visibility', routeVisible ? 'visible' : 'none')
+        map.setLayoutProperty('route-casing', 'visibility', routeVisible ? 'visible' : 'none')
+        if (progressRef.current) progressRef.current.textContent = anim.startedAt === null && !anim.skipped ? '' : chPhaseLabel(tl, f)
+      } else {
+        let frac = 1
+        if (!anim.skipped && total > 0) {
+          frac = anim.startedAt === null ? 0 : Math.min(1, elapsedSec(anim, now) * (anim.rate / total))
+        }
+        finished = frac >= 1
+        map.setFilter('frontier-0', filterFor(0, Math.ceil(frac * fwLen)))
+        map.setFilter('frontier-1', filterFor(1, Math.ceil(frac * bwLen)))
+        map.setLayoutProperty('route', 'visibility', frac >= 1 ? 'visible' : 'none')
+        map.setLayoutProperty('route-casing', 'visibility', frac >= 1 ? 'visible' : 'none')
+        if (progressRef.current) {
+          progressRef.current.textContent = total
+            ? `${Math.round(frac * total).toLocaleString()} / ${total.toLocaleString()} settled`
+            : ''
+        }
       }
-      if (frac < 1 && anim.startedAt !== null) raf = requestAnimationFrame(render)
+      if (!finished && isRunning(anim)) raf = requestAnimationFrame(render)
     }
     raf = requestAnimationFrame(render)
     return () => cancelAnimationFrame(raf)

@@ -14,12 +14,15 @@ type Router struct {
 	h      *Hierarchy
 	fw, bw *algo.Workspace
 	stall  bool
+	// lastMeet is the node where the most recent query's two searches met
+	// (algo.NoNode if there was none). Trace reads it.
+	lastMeet uint32
 }
 
 // NewRouter returns a CH query router. If stallOnDemand is true the query
 // uses stall-on-demand (see Query).
 func NewRouter(h *Hierarchy, stallOnDemand bool) *Router {
-	return &Router{h: h, fw: algo.NewWorkspace(h.NumNodes()), bw: algo.NewWorkspace(h.NumNodes()), stall: stallOnDemand}
+	return &Router{h: h, fw: algo.NewWorkspace(h.NumNodes()), bw: algo.NewWorkspace(h.NumNodes()), stall: stallOnDemand, lastMeet: algo.NoNode}
 }
 
 // Query implements algo.Router.
@@ -44,6 +47,7 @@ func (r *Router) Query(src, dst uint32, opts algo.Options) (algo.Result, error) 
 	start := time.Now()
 	h := r.h
 	n := h.NumNodes()
+	r.lastMeet = algo.NoNode
 	if int(src) >= n || int(dst) >= n {
 		return algo.Result{}, fmt.Errorf("%w: src=%d dst=%d, graph has %d nodes", algo.ErrNodeOutOfRange, src, dst, n)
 	}
@@ -137,6 +141,7 @@ func (r *Router) Query(src, dst uint32, opts algo.Options) (algo.Result, error) 
 		}
 	}
 
+	r.lastMeet = meet
 	if meet != algo.NoNode {
 		path, err := r.unpackPath(meet)
 		if err != nil {

@@ -37,11 +37,47 @@ export interface RouteStats {
   query_micros: number
 }
 
+/** One node settled by a CH search, as a vertex of that search's tree. */
+export interface TracePoint {
+  lat: number
+  lon: number
+  /** Index into the same list, or -1 for the search root. */
+  parent: number
+  /** The edge from the parent is a shortcut (stands for a stretch of road). */
+  shortcut: boolean
+  /** Importance in [0,1): 0.99 means top 1% of all junctions. */
+  rank: number
+  dist_seconds: number
+  /** Straight-line distance to the parent, in meters. */
+  span_meters: number
+  up_edges: number
+  up_shortcuts: number
+}
+
+export interface CHTrace {
+  forward: TracePoint[]
+  backward: TracePoint[]
+  meet: { lat: number; lon: number; rank: number }
+  /** stages[0] is the route in the hierarchy (junctions joined by shortcuts);
+   * each later stage unpacks one more level; the last is the real route. */
+  stages: LatLon[][]
+  total_nodes: number
+}
+
 export interface Debug {
   forward: LatLon[]
   backward: LatLon[]
   total_settled: number
   truncated: boolean
+  /** Present only for Contraction Hierarchies queries. */
+  ch?: CHTrace
+}
+
+export interface HierarchyResponse {
+  /** [lat, lon, rank] triples ordered by increasing rank. */
+  nodes: [number, number, number][]
+  total_nodes: number
+  min_rank: number
 }
 
 export interface RouteResponse {
@@ -112,4 +148,8 @@ export function fetchCompare(
     settled_max: String(settledMax),
   })
   return getJSON<CompareResponse>(`/api/compare?${q.toString()}`, signal)
+}
+
+export function fetchHierarchy(max = 20000, signal?: AbortSignal): Promise<HierarchyResponse> {
+  return getJSON<HierarchyResponse>(`/api/hierarchy?max=${max}`, signal)
 }

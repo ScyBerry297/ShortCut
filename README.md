@@ -168,6 +168,10 @@ go run ./cmd/server -graph data/andorra.graph -ch data/andorra.ch -static web/di
 
 In the UI, click once for the start point (A) and again for the end point (B); a third click starts a new route. Markers can be dragged. The selects choose which two algorithms to compare. The frontier replays at a fixed rate of *nodes per second* on both maps, so an algorithm that settles 100× more nodes takes 100× longer to finish.
 
+Contraction Hierarchies settle so few nodes that a frontier replay would be over instantly, so a CH map plays a paced **story** instead: (1) the two upward searches climb the hierarchy as trees, with dots that grow with junction importance and long straight lines where a shortcut skips over many roads; (2) they meet at a top-ranked junction; (3) the route is shown as the hierarchy sees it, a handful of junctions joined by shortcuts; (4) the shortcuts are unpacked level by level into real roads, with newly revealed junctions flashing white. The *Hierarchy story pace* slider, *Pause* and *Replay* control it. *Show junction importance* colours every junction by rank, and *Replay contraction order* removes junctions from least to most important, the order in which preprocessing contracts them.
+
+Under each map, a panel shows the results, a plain-language description of the method, and a live log of what the method is doing for the chosen A and B. The log is computed from the real search data: for example how far Dijkstra's ripple has spread and how much of it lies behind A, how far apart the two bidirectional frontiers still are, or which rank of junction a CH search just climbed to and how far a shortcut jumped.
+
 Useful flags: `preprocess -witness-limit -prio-ed -prio-cn -prio-level -recompute-neighbors -verify -from-graph -skip-ch -workers`; `server -addr -static -cors-origin -max-snap -pool -stall`. Run any command with `-h`.
 
 ## Data
@@ -243,6 +247,10 @@ Real response from the Andorra fixture (Andorra la Vella to Pas de la Casa; `pat
 - `query_micros` measures the algorithm call, including path unpacking and frontier recording when `debug=1`.
 
 **`GET /api/compare?from=…&to=…&algos=dijkstra,bidir,astar,ch&debug=1`** returns `{"results": [route, …]}` in the requested order (default: all four). Each element has the shape above. The UI uses this endpoint so it needs one request per route.
+
+**CH trace (`debug.ch`).** For `algo=ch` with `debug=1`, `debug` also carries a `ch` object that explains the query step by step: `forward` and `backward` are the two upward searches as trees (each node has `lat`, `lon`, `parent` index or -1, `shortcut` flag, `rank` in [0,1) where 0.99 means top 1% of junctions, `dist_seconds`, `span_meters` to its parent, and `up_edges`/`up_shortcuts`), `meet` is where they met, and `stages` are the route unpacked one level at a time (`stages[0]` is the route as the hierarchy sees it, junctions joined by shortcuts; the last stage is the real route and equals `path`). It is omitted if a search settles more than 5,000 nodes (only possible on graphs that are not road networks) and for queries where source and target snap to the same node.
+
+**`GET /api/hierarchy?max=20000`** returns the most important junctions as `{"nodes": [[lat, lon, rank], ...], "total_nodes", "min_rank"}`, ordered by increasing rank, at most `max` of them (1 to 50,000). The UI uses it for the importance overlay and the contraction replay.
 
 Checks from PowerShell:
 
