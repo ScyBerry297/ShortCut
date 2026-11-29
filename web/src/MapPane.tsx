@@ -1,11 +1,14 @@
 import { useEffect, useRef } from 'react'
 import { AttributionControl, GeoJSONSource, Map as MapLibreMap, Marker, NavigationControl } from 'maplibre-gl'
-import type { ExpressionSpecification, FilterSpecification, StyleSpecification } from 'maplibre-gl'
+import type { ExpressionSpecification, FilterSpecification } from 'maplibre-gl'
 import type { Feature, FeatureCollection } from 'geojson'
 import type { CHTrace, HierarchyResponse, InfoResponse, LatLon, RouteResponse } from './api'
 import { chFrame, chPhaseLabel, chTimeline } from './explain'
 import { elapsedSec, isRunning } from './playback'
 import type { Animation } from './playback'
+import { PALETTES, blankStyle } from './theme'
+import { loadBasemap } from './basemap'
+import type { MapPalette, Theme } from './theme'
 
 /** Lets panes keep their cameras in sync. */
 export interface CameraSync {
@@ -26,18 +29,13 @@ interface Props {
   showHierarchy: boolean
   /** performance.now() when the contraction replay started, or null. */
   hierReplay: number | null
+  theme: Theme
   onMapClick: (p: LatLon) => void
   onMarkerMoved: (which: 'a' | 'b', p: LatLon) => void
 }
 
-// Blank by default (no external tiles). Set VITE_MAP_STYLE in web/.env.local
-// to a MapLibre style URL to get a street basemap.
-const BLANK_STYLE: StyleSpecification = {
-  version: 8,
-  sources: {},
-  layers: [{ id: 'background', type: 'background', paint: { 'background-color': '#0e1116' } }],
-}
-const STYLE: string | StyleSpecification = import.meta.env.VITE_MAP_STYLE || BLANK_STYLE
+/** Source IDs this component owns (re-created after every style change). */
+const SOURCES = ['bbox', 'hier', 'frontier', 'tree', 'route', 'snap', 'stage', 'stagepts', 'meet'] as const
 
 const EMPTY: FeatureCollection = { type: 'FeatureCollection', features: [] }
 
@@ -213,23 +211,139 @@ const treeFilter = (nf: number, nb: number, shortcut: 0 | 1): FilterSpecificatio
 
 const REPLAY_MS = 7000
 
-function setData(map: MapLibreMap, id: string, data: FeatureCollection) {
+/** Replaces a source's data. Resolves once MapLibre's worker has processed
+ * it, i.e. when the new features can actually be drawn. */
+function setData(map: MapLibreMap, id: string, data: FeatureCollection): Promise<void> {
   const src = map.getSource(id)
-  if (src instanceof GeoJSONSource) void src.setData(data)
+  if (src instanceof GeoJSONSource) return src.setData(data)
+  return Promise.resolve()
 }
 
-type MapRefs = {
-  map: { current: MapLibreMap | null }
-  loaded: { current: boolean }
-  pending: { current: Array<(m: MapLibreMap) => void> }
+/** Adds this app's sources and layers on top of the current basemap style. */
+function installLayers(map: MapLibreMap, pal: MapPalette) {
+  for (const id of SOURCES) {
+    if (!map.getSource(id)) map.addSource(id, { type: 'geojson', data: EMPTY })
+  }
+  map.addLayer({
+    id: 'bbox',
+    type: 'line',
+    source: 'bbox',
+    paint: { 'line-color': pal.bbox, 'line-width': 1, 'line-dasharray': [2, 2] },
+  })
+  // Node importance (hierarchy overlay): faint for side streets, strong for
+  // the junctions that contract last.
+  map.addLayer({
+    id: 'hier',
+    type: 'circle',
+    source: 'hier',
+    layout: { visibility: 'none' },
+    paint: {
+      'circle-radius': ['interpolate', ['linear'], ['zoom'], 8, 1.1, 14, 2.2, 17, 3.4],
+      'circle-opacity': 0.9,
+      'circle-color': ['interpolate', ['linear'], ['get', 'rank'], 0, pal.hier[0], 0.5, pal.hier[1], 0.9, pal.hier[2], 0.99, pal.hier[3], 1, pal.hier[4]],
+    },
+  })
+  // CH search trees: shortcuts are long straight jumps, roads are short.
+  for (const [id, sc, width, opacity] of [
+    ['tree-road', 0, 1.5, 0.55],
+    ['tree-short', 1, 2.6, 0.95],
+  ] as const) {
+    map.addLayer({
+      id,
+      type: 'line',
+      source: 'tree',
+      filter: treeFilter(0, 0, sc),
+      layout: { 'line-cap': 'round' },
+      paint: { 'line-color': ['match', ['get', 'd'], 0, pal.fw, pal.bw], 'line-width': width, 'line-opacity': opacity },
+    })
+  }
+  for (const [dir, color] of [
+    [0, pal.fw],
+    [1, pal.bw],
+  ] as const) {
+    map.addLayer({
+      id: `frontier-${dir}`,
+      type: 'circle',
+      source: 'frontier',
+      filter: filterFor(dir, 0),
+      paint: { 'circle-color': color, 'circle-opacity': 0.75, 'circle-radius': radiusFor(Infinity) },
+    })
+  }
+  map.addLayer({
+    id: 'snap',
+    type: 'line',
+    source: 'snap',
+    paint: { 'line-color': pal.snap, 'line-width': 1.5, 'line-dasharray': [1, 2] },
+  })
+  // The route as the hierarchy sees it, then progressively unpacked.
+  map.addLayer({
+    id: 'stage-line',
+    type: 'line',
+    source: 'stage',
+    layout: { 'line-join': 'round', 'line-cap': 'round', visibility: 'none' },
+    paint: { 'line-color': pal.stage, 'line-width': 3, 'line-opacity': 0.95 },
+  })
+  map.addLayer({
+    id: 'stage-pts',
+    type: 'circle',
+    source: 'stagepts',
+    layout: { visibility: 'none' },
+    paint: {
+      'circle-radius': ['case', ['==', ['get', 's'], 1], 5.5, ['==', ['get', 'n'], 1], 3.2, 2.2],
+      'circle-color': ['case', ['==', ['get', 'n'], 1], pal.stageNew, pal.stage],
+      'circle-stroke-color': pal.casing,
+      'circle-stroke-width': 1,
+    },
+  })
+  map.addLayer({
+    id: 'meet-halo',
+    type: 'circle',
+    source: 'meet',
+    layout: { visibility: 'none' },
+    paint: {
+      'circle-radius': 0,
+      'circle-color': pal.meet,
+      'circle-opacity': 0,
+      'circle-stroke-color': pal.meet,
+      'circle-stroke-width': 2,
+      'circle-stroke-opacity': 0.8,
+    },
+  })
+  map.addLayer({
+    id: 'meet-dot',
+    type: 'circle',
+    source: 'meet',
+    layout: { visibility: 'none' },
+    paint: { 'circle-radius': 7, 'circle-color': pal.meet, 'circle-stroke-color': pal.meetStroke, 'circle-stroke-width': 2 },
+  })
+  map.addLayer({
+    id: 'route-casing',
+    type: 'line',
+    source: 'route',
+    layout: { 'line-join': 'round', 'line-cap': 'round', visibility: 'none' },
+    paint: { 'line-color': pal.casing, 'line-width': 7 },
+  })
+  map.addLayer({
+    id: 'route',
+    type: 'line',
+    source: 'route',
+    layout: { 'line-join': 'round', 'line-cap': 'round', visibility: 'none' },
+    paint: { 'line-color': pal.route, 'line-width': 4 },
+  })
 }
 
-/** Runs fn now if the map's style has loaded, otherwise right after it does. */
-function whenReady(refs: MapRefs, fn: (map: MapLibreMap) => void) {
-  const map = refs.map.current
-  if (!map) return
-  if (refs.loaded.current) fn(map)
-  else refs.pending.current.push(fn)
+const vis = (on: boolean) => (on ? 'visible' : 'none')
+
+/** Hides everything that belongs to a query result: the state before
+ * playback starts, and while a new result is still being loaded. */
+function hideResult(map: MapLibreMap) {
+  map.setFilter('frontier-0', filterFor(0, 0))
+  map.setFilter('frontier-1', filterFor(1, 0))
+  map.setFilter('tree-road', treeFilter(0, 0, 0))
+  map.setFilter('tree-short', treeFilter(0, 0, 1))
+  for (const id of ['route', 'route-casing', 'meet-dot', 'meet-halo', 'stage-line', 'stage-pts']) {
+    map.setLayoutProperty(id, 'visibility', 'none')
+  }
 }
 
 function makeMarker(label: string, cls: string): HTMLDivElement {
@@ -251,144 +365,76 @@ export default function MapPane({
   hierarchy,
   showHierarchy,
   hierReplay,
+  theme,
   onMapClick,
   onMarkerMoved,
 }: Props) {
   const containerRef = useRef<HTMLDivElement>(null)
   const mapRef = useRef<MapLibreMap | null>(null)
+  /** True once the current style is loaded and our layers are installed. */
   const loadedRef = useRef(false)
-  const pendingRef = useRef<Array<(m: MapLibreMap) => void>>([])
   const markersRef = useRef<{ a: Marker | null; b: Marker | null }>({ a: null, b: null })
   const progressRef = useRef<HTMLSpanElement>(null)
-  // Latest callbacks, so map event handlers registered once stay current.
+  // Result data generations: `gen` increments whenever the result sources are
+  // replaced; `ready` catches up once MapLibre has processed that data. While
+  // they differ, playback draws nothing, so the previous run's points can
+  // never show through the new run's filters.
+  const genRef = useRef(0)
+  const readyRef = useRef(0)
+  // Latest props, so a style reload can rebuild every layer from scratch.
+  const latest = useRef({ info, result, a, b, hierarchy, showHierarchy, theme })
   const cbRef = useRef({ onMapClick, onMarkerMoved })
+  /** Increments per basemap request, so a slow response for a theme the
+   * user has already switched away from is ignored. */
+  const styleReqRef = useRef(0)
+  /** Draws one playback frame now; set by the playback effect. Needed when
+   * data finishes loading while playback is paused or already finished. */
+  const redrawRef = useRef<() => void>(() => {})
   useEffect(() => {
     cbRef.current = { onMapClick, onMarkerMoved }
+    latest.current = { info, result, a, b, hierarchy, showHierarchy, theme }
   })
 
   // Create the map once.
   useEffect(() => {
     const container = containerRef.current
     if (!container) return
-    const map = new MapLibreMap({ container, style: STYLE, center: [0, 0], zoom: 1, attributionControl: false })
+    const startTheme = latest.current.theme
+    const map = new MapLibreMap({
+      container,
+      // Start with a plain background in the right colour; the real basemap
+      // replaces it as soon as its style file has been fetched.
+      style: blankStyle(startTheme),
+      center: [0, 0],
+      zoom: 1,
+      attributionControl: false,
+    })
     map.addControl(new NavigationControl({ showCompass: false }), 'top-right')
     map.addControl(new AttributionControl({ compact: true }), 'bottom-right')
     mapRef.current = map
     sync.maps.add(map)
 
-    map.on('load', () => {
-      for (const id of ['bbox', 'hier', 'frontier', 'tree', 'route', 'snap', 'stage', 'stagepts', 'meet']) {
-        map.addSource(id, { type: 'geojson', data: EMPTY })
+    let disposed = false
+    const req = ++styleReqRef.current
+    void loadBasemap(startTheme).then((style) => {
+      if (!disposed && styleReqRef.current === req && style.layers.length > 1) {
+        loadedRef.current = false
+        genRef.current++
+        map.setStyle(style, { diff: false })
       }
-      map.addLayer({
-        id: 'bbox',
-        type: 'line',
-        source: 'bbox',
-        paint: { 'line-color': '#3a4150', 'line-width': 1, 'line-dasharray': [2, 2] },
-      })
-      // Node importance (hierarchy overlay): dim for side streets, bright for
-      // the junctions that contract last.
-      map.addLayer({
-        id: 'hier',
-        type: 'circle',
-        source: 'hier',
-        layout: { visibility: 'none' },
-        paint: {
-          'circle-radius': ['interpolate', ['linear'], ['zoom'], 8, 1.1, 14, 2.2, 17, 3.4],
-          'circle-opacity': 0.9,
-          'circle-color': ['interpolate', ['linear'], ['get', 'rank'], 0, '#35507f', 0.5, '#4f7fc4', 0.9, '#9db4e8', 0.99, '#ffd166', 1, '#ffffff'],
-        },
-      })
-      // CH search trees: shortcuts are long straight jumps, roads are short.
-      for (const [id, sc, width, opacity] of [
-        ['tree-road', 0, 1.5, 0.55],
-        ['tree-short', 1, 2.6, 0.95],
-      ] as const) {
-        map.addLayer({
-          id,
-          type: 'line',
-          source: 'tree',
-          filter: treeFilter(0, 0, sc),
-          layout: { 'line-cap': 'round' },
-          paint: {
-            'line-color': ['match', ['get', 'd'], 0, '#4ea1ff', '#ff8a3d'],
-            'line-width': width,
-            'line-opacity': opacity,
-          },
-        })
-      }
-      for (const [dir, color] of [
-        [0, '#4ea1ff'],
-        [1, '#ff8a3d'],
-      ] as const) {
-        map.addLayer({
-          id: `frontier-${dir}`,
-          type: 'circle',
-          source: 'frontier',
-          filter: filterFor(dir, 0),
-          paint: {
-            'circle-color': color,
-            'circle-opacity': 0.75,
-            'circle-radius': radiusFor(Infinity),
-          },
-        })
-      }
-      map.addLayer({
-        id: 'snap',
-        type: 'line',
-        source: 'snap',
-        paint: { 'line-color': '#c9d1d9', 'line-width': 1.5, 'line-dasharray': [1, 2] },
-      })
-      // The route as the hierarchy sees it, then progressively unpacked.
-      map.addLayer({
-        id: 'stage-line',
-        type: 'line',
-        source: 'stage',
-        layout: { 'line-join': 'round', 'line-cap': 'round', visibility: 'none' },
-        paint: { 'line-color': '#ffd166', 'line-width': 3, 'line-opacity': 0.95 },
-      })
-      map.addLayer({
-        id: 'stage-pts',
-        type: 'circle',
-        source: 'stagepts',
-        layout: { visibility: 'none' },
-        paint: {
-          'circle-radius': ['case', ['==', ['get', 's'], 1], 5.5, ['==', ['get', 'n'], 1], 3.2, 2.2],
-          'circle-color': ['case', ['==', ['get', 'n'], 1], '#ffffff', '#ffd166'],
-          'circle-stroke-color': '#0e1116',
-          'circle-stroke-width': 1,
-        },
-      })
-      map.addLayer({
-        id: 'meet-halo',
-        type: 'circle',
-        source: 'meet',
-        layout: { visibility: 'none' },
-        paint: { 'circle-radius': 0, 'circle-color': '#ffffff', 'circle-opacity': 0, 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 2, 'circle-stroke-opacity': 0.8 },
-      })
-      map.addLayer({
-        id: 'meet-dot',
-        type: 'circle',
-        source: 'meet',
-        layout: { visibility: 'none' },
-        paint: { 'circle-radius': 7, 'circle-color': '#ffffff', 'circle-stroke-color': '#0e1116', 'circle-stroke-width': 2 },
-      })
-      map.addLayer({
-        id: 'route-casing',
-        type: 'line',
-        source: 'route',
-        layout: { 'line-join': 'round', 'line-cap': 'round' },
-        paint: { 'line-color': '#0e1116', 'line-width': 7 },
-      })
-      map.addLayer({
-        id: 'route',
-        type: 'line',
-        source: 'route',
-        layout: { 'line-join': 'round', 'line-cap': 'round' },
-        paint: { 'line-color': '#3ddc84', 'line-width': 4 },
-      })
+    })
+
+    // Fires for the first style and after every setStyle (theme switch): the
+    // new style has none of our layers, so install them and reload all data.
+    map.on('style.load', () => {
+      const L = latest.current
+      installLayers(map, PALETTES[L.theme])
       loadedRef.current = true
-      for (const fn of pendingRef.current.splice(0)) fn(map)
+      void setData(map, 'bbox', bboxGeoJSON(L.info))
+      void setData(map, 'hier', hierarchyGeoJSON(L.hierarchy))
+      map.setLayoutProperty('hier', 'visibility', vis(L.showHierarchy && !!L.hierarchy))
+      void setData(map, 'snap', snapGeoJSON(L.result, L.a, L.b))
+      loadResult(map, L.result)
     })
 
     map.on('click', (e) => cbRef.current.onMapClick([e.lngLat.lat, e.lngLat.lng]))
@@ -404,22 +450,65 @@ export default function MapPane({
     })
 
     return () => {
+      disposed = true
       sync.maps.delete(map)
       map.remove()
       mapRef.current = null
       loadedRef.current = false
-      pendingRef.current = []
     }
   }, [sync])
 
+  /** Replaces every result source and starts a new data generation. */
+  function loadResult(map: MapLibreMap, r: RouteResponse | null) {
+    const gen = ++genRef.current
+    hideResult(map)
+    const ch = r?.debug?.ch
+    const n = (r?.debug?.forward.length ?? 0) + (r?.debug?.backward.length ?? 0)
+    for (const id of ['frontier-0', 'frontier-1']) {
+      map.setPaintProperty(id, 'circle-radius', ch ? RANK_RADIUS : radiusFor(n))
+    }
+    Promise.all([
+      setData(map, 'frontier', frontierGeoJSON(r)),
+      setData(map, 'tree', treeGeoJSON(ch)),
+      setData(map, 'route', routeGeoJSON(r)),
+      setData(map, 'meet', meetGeoJSON(ch)),
+      setData(map, 'stage', EMPTY),
+      setData(map, 'stagepts', EMPTY),
+    ])
+      .then(() => {
+        if (genRef.current === gen && mapRef.current === map) {
+          readyRef.current = gen
+          redrawRef.current()
+        }
+      })
+      .catch(() => {
+        // Superseded by a newer update or a style change, which reloads.
+      })
+  }
+
+  // Theme switch: swap the basemap; 'style.load' then rebuilds our layers in
+  // the new palette and reloads their data.
+  const shownTheme = useRef(theme)
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || shownTheme.current === theme) return
+    shownTheme.current = theme
+    const req = ++styleReqRef.current
+    void loadBasemap(theme).then((style) => {
+      if (styleReqRef.current !== req || mapRef.current !== map) return
+      loadedRef.current = false
+      genRef.current++ // nothing is drawn until the reload completes
+      map.setStyle(style, { diff: false })
+    })
+  }, [theme])
+
   // Fit to the network's bounding box when info arrives.
   useEffect(() => {
-    if (!info) return
-    whenReady({ map: mapRef, loaded: loadedRef, pending: pendingRef }, (map) => {
-      setData(map, 'bbox', bboxGeoJSON(info))
-      const [s, w, n, e] = info.bbox
-      map.fitBounds([[w, s], [e, n]], { padding: 20, animate: false })
-    })
+    const map = mapRef.current
+    if (!info || !map) return
+    const [s, w, n, e] = info.bbox
+    map.fitBounds([[w, s], [e, n]], { padding: 20, animate: false })
+    if (loadedRef.current) void setData(map, 'bbox', bboxGeoJSON(info))
   }, [info])
 
   // Markers.
@@ -435,12 +524,13 @@ export default function MapPane({
         continue
       }
       if (!m) {
-        m = new Marker({ element: makeMarker(which.toUpperCase(), which), draggable: true })
-        m.on('dragend', () => {
-          const ll = m!.getLngLat()
+        const marker = new Marker({ element: makeMarker(which.toUpperCase(), which), draggable: true })
+        marker.on('dragend', () => {
+          const ll = marker.getLngLat()
           cbRef.current.onMarkerMoved(which, [ll.lat, ll.lng])
         })
-        markersRef.current[which] = m
+        markersRef.current[which] = marker
+        m = marker
       }
       m.setLngLat([p[1], p[0]]).addTo(map)
     }
@@ -448,40 +538,34 @@ export default function MapPane({
 
   // Route, frontier and CH story data (replaced whenever the result changes).
   useEffect(() => {
-    whenReady({ map: mapRef, loaded: loadedRef, pending: pendingRef }, (map) => {
-      const ch = result?.debug?.ch
-      setData(map, 'frontier', frontierGeoJSON(result))
-      setData(map, 'tree', treeGeoJSON(ch))
-      setData(map, 'route', routeGeoJSON(result))
-      setData(map, 'meet', meetGeoJSON(ch))
-      setData(map, 'stage', EMPTY)
-      setData(map, 'stagepts', EMPTY)
-      const n = (result?.debug?.forward.length ?? 0) + (result?.debug?.backward.length ?? 0)
-      for (const id of ['frontier-0', 'frontier-1']) {
-        map.setPaintProperty(id, 'circle-radius', ch ? RANK_RADIUS : radiusFor(n))
-      }
-    })
+    const map = mapRef.current
+    if (map && loadedRef.current) loadResult(map, result)
   }, [result])
 
   useEffect(() => {
-    whenReady({ map: mapRef, loaded: loadedRef, pending: pendingRef }, (map) => setData(map, 'snap', snapGeoJSON(result, a, b)))
+    const map = mapRef.current
+    if (map && loadedRef.current) void setData(map, 'snap', snapGeoJSON(result, a, b))
   }, [result, a, b])
 
   // Hierarchy overlay: data, visibility.
   useEffect(() => {
-    whenReady({ map: mapRef, loaded: loadedRef, pending: pendingRef }, (map) => setData(map, 'hier', hierarchyGeoJSON(hierarchy)))
+    const map = mapRef.current
+    if (map && loadedRef.current) void setData(map, 'hier', hierarchyGeoJSON(hierarchy))
   }, [hierarchy])
 
   useEffect(() => {
-    whenReady({ map: mapRef, loaded: loadedRef, pending: pendingRef }, (map) =>
-      map.setLayoutProperty('hier', 'visibility', showHierarchy && hierarchy ? 'visible' : 'none'),
-    )
+    const map = mapRef.current
+    if (map && loadedRef.current) map.setLayoutProperty('hier', 'visibility', vis(showHierarchy && !!hierarchy))
   }, [showHierarchy, hierarchy])
 
   // Contraction replay: junctions disappear from least to most important,
   // the order in which preprocessing removes them.
   useEffect(() => {
-    if (hierReplay === null || !hierarchy) return
+    if (hierReplay === null || !hierarchy) {
+      const map = mapRef.current
+      if (map && loadedRef.current) map.setFilter('hier', null)
+      return
+    }
     const minRank = hierarchy.min_rank
     let raf = 0
     const render = () => {
@@ -512,6 +596,15 @@ export default function MapPane({
     const render = () => {
       const map = mapRef.current
       if (!map || !loadedRef.current) {
+        raf = requestAnimationFrame(render)
+        return
+      }
+      // The result's data is still loading (or the style is reloading): draw
+      // nothing from it yet, and check again next frame.
+      if (readyRef.current !== genRef.current) {
+        hideResult(map)
+        if (progressRef.current) progressRef.current.textContent = ''
+        shownStage = -2
         raf = requestAnimationFrame(render)
         return
       }
@@ -560,13 +653,18 @@ export default function MapPane({
         if (!anim.skipped && total > 0) {
           frac = anim.startedAt === null ? 0 : Math.min(1, elapsedSec(anim, now) * (anim.rate / total))
         }
+        if (!d) frac = 0
         finished = frac >= 1
+        // CH-only layers stay hidden for the other algorithms.
+        map.setFilter('tree-road', treeFilter(0, 0, 0))
+        map.setFilter('tree-short', treeFilter(0, 0, 1))
+        for (const id of ['meet-dot', 'meet-halo', 'stage-line', 'stage-pts']) map.setLayoutProperty(id, 'visibility', 'none')
         map.setFilter('frontier-0', filterFor(0, Math.ceil(frac * fwLen)))
         map.setFilter('frontier-1', filterFor(1, Math.ceil(frac * bwLen)))
         map.setLayoutProperty('route', 'visibility', frac >= 1 ? 'visible' : 'none')
         map.setLayoutProperty('route-casing', 'visibility', frac >= 1 ? 'visible' : 'none')
         if (progressRef.current) {
-          progressRef.current.textContent = total
+          progressRef.current.textContent = total && (anim.startedAt !== null || anim.skipped)
             ? `${Math.round(frac * total).toLocaleString()} / ${total.toLocaleString()} settled`
             : ''
         }
@@ -574,16 +672,47 @@ export default function MapPane({
       if (!finished && isRunning(anim)) raf = requestAnimationFrame(render)
     }
     raf = requestAnimationFrame(render)
-    return () => cancelAnimationFrame(raf)
+    redrawRef.current = () => {
+      cancelAnimationFrame(raf)
+      raf = requestAnimationFrame(render)
+    }
+    return () => {
+      cancelAnimationFrame(raf)
+      redrawRef.current = () => {}
+    }
   }, [result, anim])
 
+  const isCH = !!result?.debug?.ch
+  const twoWay = isCH || (result?.debug?.backward.length ?? 0) > 0
   return (
     <div className="map-pane">
-      <div className="map-title">
-        <span>{title}</span>
+      <div className="pane-head">
+        <h2>{title}</h2>
         <span className="progress" ref={progressRef} aria-live="off" />
       </div>
-      <div className="map" ref={containerRef} role="application" aria-label={`${title} map. Click to set start and end points.`} />
+      <div className="map-wrap">
+        <div className="map" ref={containerRef} role="application" aria-label={`${title} map. Click to set start and end points.`} />
+        {result && (
+          <ul className="legend" aria-label="Legend">
+            <li>
+              <i className="sw fw" /> {twoWay ? 'from A' : 'explored'}
+            </li>
+            {twoWay && (
+              <li>
+                <i className="sw bw" /> from B
+              </li>
+            )}
+            {isCH && (
+              <li>
+                <i className="sw meet" /> meeting point
+              </li>
+            )}
+            <li>
+              <i className="sw route" /> route
+            </li>
+          </ul>
+        )}
+      </div>
     </div>
   )
 }

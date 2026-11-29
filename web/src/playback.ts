@@ -56,3 +56,14 @@ export function withSpeed(anim: Animation, field: 'rate' | 'pace', value: number
   const rescaled = (el * anim[field]) / value
   return { ...anim, [field]: value, startedAt: now - rescaled * 1000, pausedAt: anim.pausedAt === null ? null : now }
 }
+
+/** Back to "not started", keeping the speed settings. Used when the results
+ * are cleared or replaced, so no paused/skipped state leaks into a new run. */
+export function fresh(anim: Animation): Animation {
+  return { ...anim, startedAt: null, pausedAt: null, skipped: false }
+}
+
+/** Jump to the end; clears any pause so the controls reflect the new state. */
+export function skippedToEnd(anim: Animation): Animation {
+  return { ...anim, skipped: true, pausedAt: null }
+}

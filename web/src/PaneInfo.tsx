@@ -11,32 +11,56 @@ interface Props {
   a: LatLon | null
   b: LatLon | null
   anim: Animation
+  loading: boolean
 }
 
 /** Lines shown at once in the live log; older ones scroll out of view. */
 const VISIBLE_LINES = 7
 
-function Results({ r }: { r: RouteResponse | null }) {
-  if (!r) return <p className="muted">No result yet. Click two points on the map.</p>
+function Metric({ label, value, unit }: { label: string; value: string; unit?: string }) {
+  return (
+    <div className="metric">
+      <dt>{label}</dt>
+      <dd>
+        {value}
+        {unit && <span className="unit">{unit}</span>}
+      </dd>
+    </div>
+  )
+}
+
+function splitDuration(s: number): [string, string] {
+  const t = fmtDuration(s)
+  const m = t.match(/^([\d.]+)\s*(.*)$/)
+  return m ? [m[1], ` ${m[2]}`] : [t, '']
+}
+
+function Results({ r, loading }: { r: RouteResponse | null; loading: boolean }) {
+  if (!r) {
+    return (
+      <dl className="metrics placeholder" aria-busy={loading}>
+        {['Travel time', 'Distance', 'Nodes settled', 'Edges relaxed', 'Query time'].map((l) => (
+          <Metric key={l} label={l} value={loading ? '…' : '—'} />
+        ))}
+      </dl>
+    )
+  }
   const d = r.debug
+  const [qt, qtUnit] = fmtMicros(r.stats.query_micros).split(' ')
+  const [tt, ttUnit] = splitDuration(r.duration_seconds)
   return (
     <>
-      <dl className="stats">
-        <dt>Nodes settled</dt>
-        <dd>{r.stats.nodes_settled.toLocaleString()}</dd>
-        <dt>Edges relaxed</dt>
-        <dd>{r.stats.edges_relaxed.toLocaleString()}</dd>
-        <dt>Query time</dt>
-        <dd>{fmtMicros(r.stats.query_micros)}</dd>
-        <dt>Travel time</dt>
-        <dd>{fmtDuration(r.duration_seconds)}</dd>
-        <dt>Distance</dt>
-        <dd>{(r.distance_meters / 1000).toFixed(2)} km</dd>
+      <dl className="metrics">
+        <Metric label="Travel time" value={tt} unit={ttUnit} />
+        <Metric label="Distance" value={(r.distance_meters / 1000).toFixed(1)} unit=" km" />
+        <Metric label="Nodes settled" value={r.stats.nodes_settled.toLocaleString()} />
+        <Metric label="Edges relaxed" value={r.stats.edges_relaxed.toLocaleString()} />
+        <Metric label="Query time" value={qt} unit={` ${qtUnit ?? ''}`} />
       </dl>
       {d?.truncated && (
         <p className="note">
-          Frontier shows an even sample of {(d.forward.length + d.backward.length).toLocaleString()} points; the true
-          count is {d.total_settled.toLocaleString()}.
+          The map shows an even sample of {(d.forward.length + d.backward.length).toLocaleString()} of the{' '}
+          {d.total_settled.toLocaleString()} settled nodes.
         </p>
       )}
     </>
@@ -59,10 +83,11 @@ function Phases({ narration, pos }: { narration: Narration; pos: number }) {
   )
 }
 
-export default function PaneInfo({ algo, result, a, b, anim }: Props) {
+export default function PaneInfo({ algo, result, a, b, anim, loading }: Props) {
   const info = METHOD_INFO[algo]
   const narration = useMemo(() => buildNarration(result, a, b), [result, a, b])
   const [now, setNow] = useState(() => performance.now())
+  const [tab, setTab] = useState<'live' | 'how'>('live')
   const logRef = useRef<HTMLOListElement>(null)
 
   // Tick while something is playing so the log follows the animation.
@@ -82,43 +107,66 @@ export default function PaneInfo({ algo, result, a, b, anim }: Props) {
     if (el) el.scrollTop = el.scrollHeight
   }, [shown.length])
 
+  const tabId = (t: string) => `${algo}-${t}`
   return (
     <div className="pane-info">
-      <section aria-label={`${info.name} results`}>
-        <h3>Results</h3>
-        <Results r={result} />
-      </section>
+      <Results r={result} loading={loading} />
 
-      <details open className="how">
-        <summary>How {info.name} works</summary>
-        <p className="idea">{info.idea}</p>
-        <ul>
-          {info.how.map((line) => (
-            <li key={line}>{line}</li>
-          ))}
-        </ul>
-        <p className="cost">
-          <strong>Trade-off:</strong> {info.cost}
-        </p>
-      </details>
+      <div className="tabs" role="tablist" aria-label={`${info.name} details`}>
+        {(
+          [
+            ['live', 'Live decisions'],
+            ['how', 'How it works'],
+          ] as const
+        ).map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            id={tabId(id)}
+            aria-selected={tab === id}
+            aria-controls={`${tabId(id)}-panel`}
+            className={tab === id ? 'tab active' : 'tab'}
+            onClick={() => setTab(id)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
 
-      <section aria-label={`${info.name} live decisions`}>
-        <h3>What it is doing for this A → B</h3>
-        {narration && <Phases narration={narration} pos={pos} />}
-        {!narration ? (
-          <p className="muted">Pick two points to watch the method work through them.</p>
-        ) : visible.length === 0 ? (
-          <p className="muted">Waiting to start…</p>
-        ) : (
-          <ol className="log" ref={logRef}>
-            {visible.map((e, i) => (
-              <li key={`${e.at}-${e.tone}-${shown.length - visible.length + i}`} className={`tone-${e.tone}${i === visible.length - 1 ? ' latest' : ''}`}>
-                {e.text}
-              </li>
+      {tab === 'live' ? (
+        <section role="tabpanel" id={`${tabId('live')}-panel`} aria-labelledby={tabId('live')} className="tabpanel">
+          {narration && <Phases narration={narration} pos={pos} />}
+          {!narration ? (
+            <p className="muted">{loading ? 'Computing…' : 'Pick two points to watch the method work through them.'}</p>
+          ) : visible.length === 0 ? (
+            <p className="muted">Waiting to start…</p>
+          ) : (
+            <ol className="log" ref={logRef}>
+              {visible.map((e, i) => (
+                <li
+                  key={`${e.at}-${e.tone}-${shown.length - visible.length + i}`}
+                  className={`tone-${e.tone}${i === visible.length - 1 ? ' latest' : ''}`}
+                >
+                  {e.text}
+                </li>
+              ))}
+            </ol>
+          )}
+        </section>
+      ) : (
+        <section role="tabpanel" id={`${tabId('how')}-panel`} aria-labelledby={tabId('how')} className="tabpanel how">
+          <p className="idea">{info.idea}</p>
+          <ul>
+            {info.how.map((line) => (
+              <li key={line}>{line}</li>
             ))}
-          </ol>
-        )}
-      </section>
+          </ul>
+          <p className="cost">
+            <strong>Trade-off.</strong> {info.cost}
+          </p>
+        </section>
+      )}
     </div>
   )
 }
