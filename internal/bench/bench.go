@@ -12,8 +12,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/ScyBerry297/routing-engine/internal/algo"
-	"github.com/ScyBerry297/routing-engine/internal/graph"
+	"github.com/ScyBerry297/ShortCut/internal/algo"
+	"github.com/ScyBerry297/ShortCut/internal/graph"
 )
 
 // QuerySet is a reproducible list of queries. Rank is set for Dijkstra-rank

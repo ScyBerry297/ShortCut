@@ -3,8 +3,8 @@ package osm
 import (
 	"testing"
 
-	"github.com/ScyBerry297/routing-engine/internal/geo"
-	"github.com/ScyBerry297/routing-engine/internal/graph"
+	"github.com/ScyBerry297/ShortCut/internal/geo"
+	"github.com/ScyBerry297/ShortCut/internal/graph"
 )
 
 // A hand-built network (coordinates about 100 m apart near Goa):

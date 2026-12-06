@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ScyBerry297/routing-engine/internal/algo"
-	"github.com/ScyBerry297/routing-engine/internal/testgraphs"
+	"github.com/ScyBerry297/ShortCut/internal/algo"
+	"github.com/ScyBerry297/ShortCut/internal/testgraphs"
 )
 
 func TestSummarize(t *testing.T) {

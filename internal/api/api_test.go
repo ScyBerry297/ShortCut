@@ -14,9 +14,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/ScyBerry297/routing-engine/internal/ch"
-	"github.com/ScyBerry297/routing-engine/internal/graph"
-	"github.com/ScyBerry297/routing-engine/internal/testgraphs"
+	"github.com/ScyBerry297/ShortCut/internal/ch"
+	"github.com/ScyBerry297/ShortCut/internal/graph"
+	"github.com/ScyBerry297/ShortCut/internal/testgraphs"
 )
 
 var (

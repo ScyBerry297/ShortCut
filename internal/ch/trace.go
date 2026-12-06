@@ -3,7 +3,7 @@ package ch
 import (
 	"fmt"
 
-	"github.com/ScyBerry297/routing-engine/internal/algo"
+	"github.com/ScyBerry297/ShortCut/internal/algo"
 )
 
 // TraceNode is one node settled by a CH search, with enough context to draw

@@ -5,8 +5,8 @@ import (
 	"math"
 	"time"
 
-	"github.com/ScyBerry297/routing-engine/internal/algo"
-	"github.com/ScyBerry297/routing-engine/internal/graph"
+	"github.com/ScyBerry297/ShortCut/internal/algo"
+	"github.com/ScyBerry297/ShortCut/internal/graph"
 )
 
 // Params control preprocessing. The zero value is not useful; start from

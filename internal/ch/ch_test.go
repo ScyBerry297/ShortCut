@@ -9,9 +9,9 @@ import (
 	"sort"
 	"testing"
 
-	"github.com/ScyBerry297/routing-engine/internal/algo"
-	"github.com/ScyBerry297/routing-engine/internal/graph"
-	"github.com/ScyBerry297/routing-engine/internal/testgraphs"
+	"github.com/ScyBerry297/ShortCut/internal/algo"
+	"github.com/ScyBerry297/ShortCut/internal/graph"
+	"github.com/ScyBerry297/ShortCut/internal/testgraphs"
 )
 
 var E = testgraphs.E

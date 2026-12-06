@@ -5,7 +5,7 @@ import (
 	"math/rand"
 	"testing"
 
-	"github.com/ScyBerry297/routing-engine/internal/testgraphs"
+	"github.com/ScyBerry297/ShortCut/internal/testgraphs"
 )
 
 func check(t *testing.T, ix *Index, lat, lon []float64, qLat, qLon float64) {

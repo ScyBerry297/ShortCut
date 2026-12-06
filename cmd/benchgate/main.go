@@ -23,10 +23,10 @@ import (
 	"os"
 	"sort"
 
-	"github.com/ScyBerry297/routing-engine/internal/algo"
-	"github.com/ScyBerry297/routing-engine/internal/bench"
-	"github.com/ScyBerry297/routing-engine/internal/ch"
-	"github.com/ScyBerry297/routing-engine/internal/osm"
+	"github.com/ScyBerry297/ShortCut/internal/algo"
+	"github.com/ScyBerry297/ShortCut/internal/bench"
+	"github.com/ScyBerry297/ShortCut/internal/ch"
+	"github.com/ScyBerry297/ShortCut/internal/osm"
 )
 
 // Baseline is the committed reference.

@@ -3,7 +3,7 @@ package algo
 import (
 	"time"
 
-	"github.com/ScyBerry297/routing-engine/internal/graph"
+	"github.com/ScyBerry297/ShortCut/internal/graph"
 )
 
 // Bidirectional runs Dijkstra forward from the source on G and backward from

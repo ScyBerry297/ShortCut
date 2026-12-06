@@ -8,8 +8,8 @@ import (
 	"sort"
 	"time"
 
-	"github.com/ScyBerry297/routing-engine/internal/geo"
-	"github.com/ScyBerry297/routing-engine/internal/graph"
+	"github.com/ScyBerry297/ShortCut/internal/geo"
+	"github.com/ScyBerry297/ShortCut/internal/graph"
 )
 
 // Stats reports counts and timings for each stage of the build.

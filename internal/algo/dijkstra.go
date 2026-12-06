@@ -3,7 +3,7 @@ package algo
 import (
 	"time"
 
-	"github.com/ScyBerry297/routing-engine/internal/graph"
+	"github.com/ScyBerry297/ShortCut/internal/graph"
 )
 
 // Dijkstra is the textbook algorithm with a binary heap and early exit when

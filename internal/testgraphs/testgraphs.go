@@ -11,8 +11,8 @@ import (
 	"runtime"
 	"sync"
 
-	"github.com/ScyBerry297/routing-engine/internal/graph"
-	"github.com/ScyBerry297/routing-engine/internal/osm"
+	"github.com/ScyBerry297/ShortCut/internal/graph"
+	"github.com/ScyBerry297/ShortCut/internal/osm"
 )
 
 // Random returns a random directed graph with n nodes and m edges (self

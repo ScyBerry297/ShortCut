@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/ScyBerry297/routing-engine/internal/algo"
+	"github.com/ScyBerry297/ShortCut/internal/algo"
 )
 
 // Router answers queries on a Hierarchy. It owns two workspaces and is not

@@ -8,8 +8,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/ScyBerry297/routing-engine/internal/graph"
-	"github.com/ScyBerry297/routing-engine/internal/testgraphs"
+	"github.com/ScyBerry297/ShortCut/internal/graph"
+	"github.com/ScyBerry297/ShortCut/internal/testgraphs"
 )
 
 // routers returns one fresh instance of every baseline router for g.

@@ -16,9 +16,9 @@ import (
 	"runtime"
 	"time"
 
-	"github.com/ScyBerry297/routing-engine/internal/ch"
-	"github.com/ScyBerry297/routing-engine/internal/graph"
-	"github.com/ScyBerry297/routing-engine/internal/osm"
+	"github.com/ScyBerry297/ShortCut/internal/ch"
+	"github.com/ScyBerry297/ShortCut/internal/graph"
+	"github.com/ScyBerry297/ShortCut/internal/osm"
 )
 
 // Meta is the content of the .ch.json sidecar.

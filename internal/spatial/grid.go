@@ -12,7 +12,7 @@ import (
 	"math"
 	"slices"
 
-	"github.com/ScyBerry297/routing-engine/internal/geo"
+	"github.com/ScyBerry297/ShortCut/internal/geo"
 )
 
 // TargetPerCell is the average number of nodes per cell the grid aims for.

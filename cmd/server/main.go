@@ -16,9 +16,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/ScyBerry297/routing-engine/internal/api"
-	"github.com/ScyBerry297/routing-engine/internal/ch"
-	"github.com/ScyBerry297/routing-engine/internal/graph"
+	"github.com/ScyBerry297/ShortCut/internal/api"
+	"github.com/ScyBerry297/ShortCut/internal/ch"
+	"github.com/ScyBerry297/ShortCut/internal/graph"
 )
 
 func main() {

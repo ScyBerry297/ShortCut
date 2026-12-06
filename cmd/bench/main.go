@@ -20,11 +20,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ScyBerry297/routing-engine/internal/algo"
-	"github.com/ScyBerry297/routing-engine/internal/bench"
-	"github.com/ScyBerry297/routing-engine/internal/ch"
-	"github.com/ScyBerry297/routing-engine/internal/graph"
-	"github.com/ScyBerry297/routing-engine/internal/spatial"
+	"github.com/ScyBerry297/ShortCut/internal/algo"
+	"github.com/ScyBerry297/ShortCut/internal/bench"
+	"github.com/ScyBerry297/ShortCut/internal/ch"
+	"github.com/ScyBerry297/ShortCut/internal/graph"
+	"github.com/ScyBerry297/ShortCut/internal/spatial"
 )
 
 func main() {
